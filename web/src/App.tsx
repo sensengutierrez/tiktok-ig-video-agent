@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { getJSON } from "./api";
 import { HQPage } from "./pages/HQPage";
 import { JobPage } from "./pages/JobPage";
 import { JobsPage } from "./pages/JobsPage";
@@ -14,14 +15,24 @@ function useHashRoute() {
   return hash;
 }
 
+function useVersion() {
+  const [v, setV] = useState("");
+  useEffect(() => {
+    getJSON<{ version?: string }>("/api/health").then((h) => setV(h.version ?? "")).catch(() => {});
+  }, []);
+  return v;
+}
+
 export function App() {
   const route = useHashRoute();
+  const version = useVersion();
   const jobMatch = route.match(/^#\/job\/([\w-]+)/);
   const tab = jobMatch || route.startsWith("#/jobs") ? "jobs" : route.startsWith("#/upload") ? "upload" : "hq";
   return (
     <div className="app">
       <header className="topbar">
         <span className="logo">▶</span> Agent Editor
+        {version && <span className="version">v {version}</span>}
       </header>
       <main>
         {jobMatch ? <JobPage id={jobMatch[1]} /> : tab === "jobs" ? <JobsPage /> : tab === "upload" ? <UploadPage /> : <HQPage />}

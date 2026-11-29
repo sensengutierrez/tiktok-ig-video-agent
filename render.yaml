@@ -3,6 +3,8 @@ services:
     name: tiktok-ig-video-agent
     runtime: docker
     plan: free
+    autoDeploy: true
+    branch: main
     healthCheckPath: /api/health
     envVars:
       - key: ANTHROPIC_API_KEY

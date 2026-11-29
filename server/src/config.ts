@@ -1,6 +1,8 @@
 import path from "node:path";
 
 export const config = {
+  /** Git commit of this build; Render sets RENDER_GIT_COMMIT. Shown in the app so you can tell which version is live. */
+  version: (process.env.RENDER_GIT_COMMIT ?? process.env.GIT_COMMIT ?? "dev").slice(0, 7),
   port: Number(process.env.PORT ?? 8787),
   dataDir: path.resolve(process.env.DATA_DIR ?? "./data"),
   musicDir: path.resolve(process.env.MUSIC_DIR ?? "./music"),
