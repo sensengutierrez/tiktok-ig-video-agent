@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { CREW, type AgentId, type SlotKind } from "./crew";
+import { buildTV, type TV } from "./tv";
 
 /** World layout. The floor spans x -12..12, z -8..8. y is up. */
 export const DESKS = [
@@ -14,15 +15,31 @@ export const SLOTS: Record<SlotKind, { pos: THREE.Vector3; look: THREE.Vector3 }
     { pos: new THREE.Vector3(3.6, 0, -4), look: new THREE.Vector3(10, 0, -4) },
     { pos: new THREE.Vector3(10, 0, -4), look: new THREE.Vector3(3.6, 0, -4) },
   ],
+  // Everyone in the gym faces the TV and follows the workout on screen.
   gym: [
-    { pos: new THREE.Vector3(4.6, 0, 4.4), look: new THREE.Vector3(8, 0, 9) },
-    { pos: new THREE.Vector3(7.1, 0, 4.4), look: new THREE.Vector3(8, 0, 9) },
-    { pos: new THREE.Vector3(9.6, 0, 4.4), look: new THREE.Vector3(8, 0, 9) },
+    { pos: new THREE.Vector3(4.3, 0, 4.6), look: new THREE.Vector3(6.8, 0, 1.2) },
+    { pos: new THREE.Vector3(6.8, 0, 5.0), look: new THREE.Vector3(6.8, 0, 1.2) },
+    { pos: new THREE.Vector3(9.3, 0, 4.6), look: new THREE.Vector3(6.8, 0, 1.2) },
   ],
   lounge: [
     [-8, 5.4], [-6.8, 5], [-5.2, 5], [-4, 5.4], [-7.4, 6.9], [-4.6, 6.9],
   ].map(([x, z]) => ({ pos: new THREE.Vector3(x, 0, z), look: new THREE.Vector3(-6, 0, 6) })),
 };
+
+/** The gym is a glass room; its only door is on the side facing the studio. */
+export const GYM = { x0: 1.8, x1: 11.8, z0: 0.4, z1: 7.8 };
+const DOOR_Z = 3.6;
+const inGym = (p: THREE.Vector3) => p.x > GYM.x0 && p.x < GYM.x1 && p.z > GYM.z0 && p.z < GYM.z1;
+
+/** Points to walk through so nobody walks through the gym's glass walls. */
+export function route(from: THREE.Vector3, to: THREE.Vector3): THREE.Vector3[] {
+  const a = inGym(from);
+  const b = inGym(to);
+  if (a === b) return [to.clone()];
+  const outside = new THREE.Vector3(GYM.x0 - 0.9, 0, DOOR_Z);
+  const inside = new THREE.Vector3(GYM.x0 + 0.9, 0, DOOR_Z);
+  return a ? [inside, outside, to.clone()] : [outside, inside, to.clone()];
+}
 
 const mat = (color: string, extra: THREE.MeshStandardMaterialParameters = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...extra });
@@ -73,6 +90,9 @@ export interface Office {
   /** Monitor screens per agent, lit while that agent works. */
   screens: Record<AgentId, THREE.MeshStandardMaterial>;
   ball: THREE.Mesh;
+  tv: TV;
+  /** Gym speakers; they pump to the beat. */
+  speakers: THREE.Object3D[];
 }
 
 export function buildOffice(): Office {
@@ -131,14 +151,64 @@ export function buildOffice(): Office {
   ball.visible = false;
   root.add(ball);
 
-  // Gym (front right)
-  box(9.6, 0.04, 5.2, "#2c2f3d", 6.9, 0.04, 4.8, root);
-  for (const x of [4.6, 7.1, 9.6]) box(1.6, 0.03, 1.0, "#ff6b6b", x, 0.08, 4.4, root); // mats
-  box(3.2, 0.9, 0.5, "#4a4f66", 6.9, 0.45, 7.0, root); // dumbbell rack
-  for (let i = 0; i < 5; i++) box(0.4, 0.14, 0.14, "#9aa0b8", 5.7 + i * 0.6, 0.97, 7.0, root);
-  box(1.0, 0.25, 2.0, "#1b1d27", 11.0, 0.15, 3.0, root); // treadmill
-  box(1.0, 1.1, 0.12, "#1b1d27", 11.0, 0.7, 2.0, root);
-  floorLabel("💪 GYM", "#c44d4d", 6.9, 2.5, 2.2, root);
+  // Gym (front right): a glass room with a TV and sound system in the middle.
+  const gw = GYM.x1 - GYM.x0;
+  const gd = GYM.z1 - GYM.z0;
+  const gx = (GYM.x0 + GYM.x1) / 2;
+  const gz = (GYM.z0 + GYM.z1) / 2;
+  box(gw, 0.04, gd, "#2c2f3d", gx, 0.04, gz, root);
+  for (const [x, z] of [[4.3, 4.6], [6.8, 5.0], [9.3, 4.6]]) box(1.5, 0.03, 1.0, "#ff6b6b", x, 0.08, z, root); // mats
+  // Glass walls with thin frames (low enough to see in).
+  const glass = mat("#bfe6ff", { transparent: true, opacity: 0.22, roughness: 0.1, metalness: 0.1, depthWrite: false });
+  const frame = "#8f99ad";
+  const glassWall = (x: number, z: number, w: number, d: number) => {
+    const g = new THREE.Mesh(new THREE.BoxGeometry(w, 1.7, d), glass);
+    g.position.set(x, 0.89, z);
+    root.add(g);
+    box(Math.max(w, 0.08), 0.06, Math.max(d, 0.08), frame, x, 1.77, z, root);
+    box(Math.max(w, 0.08), 0.06, Math.max(d, 0.08), frame, x, 0.07, z, root);
+  };
+  glassWall(gx, GYM.z0, gw, 0.05); // facing the court
+  glassWall(GYM.x1, gz, 0.05, gd); // right
+  glassWall(gx, GYM.z1, gw, 0.05); // front
+  // Left wall has the door.
+  glassWall(GYM.x0, (GYM.z0 + DOOR_Z - 0.8) / 2, 0.05, DOOR_Z - 0.8 - GYM.z0);
+  glassWall(GYM.x0, (DOOR_Z + 0.8 + GYM.z1) / 2, 0.05, GYM.z1 - DOOR_Z - 0.8);
+  for (const [x, z] of [[GYM.x0, GYM.z0], [GYM.x1, GYM.z0], [GYM.x0, GYM.z1], [GYM.x1, GYM.z1], [GYM.x0, DOOR_Z - 0.8], [GYM.x0, DOOR_Z + 0.8]]) {
+    box(0.1, 1.8, 0.1, frame, x, 0.9, z, root);
+  }
+
+  // TV on a stand, facing the mats.
+  box(3.0, 0.5, 0.6, "#23252f", 6.8, 0.25, 1.25, root); // cabinet
+  box(0.12, 0.7, 0.12, "#23252f", 6.8, 0.85, 1.2, root); // pole
+  box(2.7, 1.55, 0.1, "#0d0d12", 6.8, 1.75, 1.2, root); // bezel
+  const tv = buildTV();
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 1.4), tv.material);
+  screen.position.set(6.8, 1.75, 1.26);
+  root.add(screen);
+  // Speakers either side
+  const speakers: THREE.Object3D[] = [];
+  for (const x of [4.8, 8.8]) {
+    const sp = new THREE.Group();
+    sp.position.set(x, 0, 1.25);
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.5, 0.5), mat("#1b1c24"));
+    cab.position.y = 0.75;
+    cab.castShadow = true;
+    sp.add(cab);
+    for (const [y, r] of [[1.15, 0.13], [0.62, 0.22]]) {
+      const cone = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 0.8, 0.05, 16).rotateX(Math.PI / 2), mat("#3a3c4a", { roughness: 0.5 }));
+      cone.position.set(0, y, 0.26);
+      sp.add(cone);
+    }
+    root.add(sp);
+    speakers.push(sp);
+  }
+  box(3.2, 0.9, 0.5, "#4a4f66", 6.8, 0.45, 7.35, root); // dumbbell rack
+  for (let i = 0; i < 5; i++) box(0.4, 0.14, 0.14, "#9aa0b8", 5.6 + i * 0.6, 0.97, 7.35, root);
+  box(1.0, 0.25, 2.0, "#1b1d27", 11.0, 0.15, 5.2, root); // treadmill
+  box(1.0, 1.1, 0.12, "#1b1d27", 11.0, 0.7, 4.2, root);
+  box(0.5, 0.45, 1.4, "#353849", 2.9, 0.23, 6.6, root); // bench
+  floorLabel("💪 GYM", "#c44d4d", 6.8, 3.0, 2.0, root);
 
   // Lounge (front left)
   box(7.6, 0.02, 3.8, "#b8d8e8", -6, 0.04, 6, root);
@@ -156,7 +226,7 @@ export function buildOffice(): Office {
   // Plants
   for (const [x, z] of [[-11.4, -7.4], [1.3, -7.4], [1.3, 7.4], [-11.4, 7.4], [11.4, 7.4], [1.3, 0.6]]) plant(x, z, root);
 
-  return { root, screens, ball };
+  return { root, screens, ball, tv, speakers };
 }
 
 export interface Limb {

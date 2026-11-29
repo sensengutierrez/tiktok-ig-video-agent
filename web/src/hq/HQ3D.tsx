@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { AgentTask } from "../types";
 import { ACTIVITY_LABEL, CONVOS, CREW, lineFor, pick, placeCrew, type AgentId, type Placement } from "./crew";
 import { animate } from "./animate";
-import { buildCharacter, buildOffice, SLOTS, type CharacterRig } from "./office";
+import { buildCharacter, buildOffice, route, SLOTS, type CharacterRig } from "./office";
+import { buildOutside } from "./outside";
+import { hqSound } from "./sound";
 
 type View = "3d" | "top";
 const ISO = new THREE.Vector3(16, 18, 18);
@@ -19,6 +21,12 @@ interface Agent {
   heading: number;
   phase: number;
   stride: number;
+  /** Waypoints still to walk through (e.g. via the gym door). */
+  path: THREE.Vector3[];
+  slotKey: string;
+  nextKey: number;
+  rep: number;
+  swung?: boolean;
 }
 
 /**
@@ -53,8 +61,17 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
   visibleRef.current = visible;
   const [view, setView] = useState<View>("3d");
   const [bubbles, setBubbles] = useState<Partial<Record<AgentId, { text: string; until: number }>>>({});
-  const say = (id: AgentId, text: string, ms = 2800) =>
+  const say = (id: AgentId, text: string, ms = 2800) => {
     setBubbles((b) => ({ ...b, [id]: { text, until: Date.now() + ms } }));
+    if (visibleRef.current && !document.hidden) hqSound.babble(text, CREW.findIndex((c) => c.id === id));
+  };
+  const soundOn = useSyncExternalStore(
+    (l) => hqSound.subscribe(l),
+    () => hqSound.enabled,
+  );
+  useEffect(() => {
+    hqSound.setActive(visible);
+  }, [visible]);
 
   // ---- Three.js scene (built once) ----
   useEffect(() => {
@@ -86,6 +103,8 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
 
     const office = buildOffice();
     scene.add(office.root);
+    const outside = buildOutside();
+    scene.add(outside.root);
 
     const agents = {} as Record<AgentId, Agent>;
     CREW.forEach((c, i) => {
@@ -94,17 +113,37 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
       const slot = SLOTS[p.slot][p.index % SLOTS[p.slot].length];
       rig.group.position.copy(slot.pos);
       scene.add(rig.group);
-      agents[c.id] = { rig, pos: slot.pos.clone(), heading: 0, phase: i * 1.3, stride: 0 };
+      agents[c.id] = {
+        rig, pos: slot.pos.clone(), heading: 0, phase: i * 1.3, stride: 0,
+        path: [], slotKey: `${p.slot}:${p.index}`, nextKey: 0, rep: 0,
+      };
     });
 
     // Fit the whole office into the stage, the same way every time:
     // measure the office's corners from the camera's angle and size the view to them.
-    const corners: THREE.Vector3[] = [];
-    for (const x of [-12.3, 12.3]) for (const y of [-0.6, 2.6]) for (const z of [-8.3, 8.3]) corners.push(new THREE.Vector3(x, y, z));
+    // The office plus a little of the trees and highway on the near sides.
+    const cornersFor = (portrait: boolean) => {
+      const out: THREE.Vector3[] = [];
+      const xs = portrait ? [-12.5, 13.8] : [-12.8, 14.5];
+      const zs = portrait ? [-8.5, 10] : [-8.8, 11.2];
+      for (const x of xs) for (const y of [-0.6, 2.6]) for (const z of zs) out.push(new THREE.Vector3(x, y, z));
+      return out;
+    };
     const right = new THREE.Vector3();
     const up = new THREE.Vector3();
     const fwd = new THREE.Vector3();
     let size = { w: 0, h: 0 };
+    /** Space covered by the floating agent panel and the buttons, so the office isn't hidden under them. */
+    const reserved = () => {
+      const panel = full ? (el.parentElement?.querySelector(".hq3d-panel") as HTMLElement | null) : null;
+      if (!panel) return { top: 0, right: 0, bottom: 0 };
+      const column = getComputedStyle(panel).flexDirection === "column";
+      return {
+        top: 48,
+        right: column ? panel.offsetWidth + 6 : 0,
+        bottom: column ? 0 : panel.offsetHeight,
+      };
+    };
     const fit = () => {
       const w = el.clientWidth;
       const h = el.clientHeight;
@@ -114,19 +153,24 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
       camera.lookAt(controls.target);
       camera.updateMatrixWorld();
       camera.matrixWorld.extractBasis(right, up, fwd);
-      let halfW = 0;
-      let halfH = 0;
-      for (const c of corners) {
+      let minR = Infinity, maxR = -Infinity, minU = Infinity, maxU = -Infinity;
+      for (const c of cornersFor(w / h < 0.8)) {
         const d = c.clone().sub(controls.target);
-        halfW = Math.max(halfW, Math.abs(d.dot(right)));
-        halfH = Math.max(halfH, Math.abs(d.dot(up)));
+        const r = d.dot(right);
+        const u = d.dot(up);
+        minR = Math.min(minR, r);
+        maxR = Math.max(maxR, r);
+        minU = Math.min(minU, u);
+        maxU = Math.max(maxU, u);
       }
-      halfW *= 1.04;
-      halfH *= 1.04;
-      const aspect = w / h;
-      if (halfW / halfH > aspect) halfH = halfW / aspect;
-      else halfW = halfH * aspect;
-      Object.assign(camera, { left: -halfW, right: halfW, top: halfH, bottom: -halfH });
+      const res = reserved();
+      const availW = Math.max(100, w - res.right);
+      const availH = Math.max(100, h - res.top - res.bottom);
+      const scale = Math.max((maxR - minR) / availW, (maxU - minU) / availH) * 1.03;
+      // Center the office in the free area of the screen.
+      const left = (minR + maxR) / 2 - (availW / 2) * scale;
+      const top = (minU + maxU) / 2 + (res.top + availH / 2) * scale;
+      Object.assign(camera, { left, right: left + w * scale, top, bottom: top - h * scale });
       camera.updateProjectionMatrix();
     };
     // Only refit when the stage really changes size (not when a phone's address bar slides).
@@ -180,14 +224,23 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
         office.ball.position.y = 0.9 + Math.sin(u * Math.PI) * 1.6;
       }
 
+      let gymBusy = false;
       for (const c of CREW) {
         const a = agents[c.id];
         const pl: Placement = p[c.id];
         const slot = SLOTS[pl.slot][pl.index % SLOTS[pl.slot].length];
         const { rig } = a;
-        const toTarget = tmp.copy(slot.pos).sub(a.pos);
+        const key = `${pl.slot}:${pl.index}`;
+        if (key !== a.slotKey) {
+          a.slotKey = key;
+          a.path = route(a.pos, slot.pos);
+        }
+        // Reached a waypoint: head for the next one.
+        while (a.path.length > 1 && a.pos.distanceTo(a.path[0]) < 0.1) a.path.shift();
+        const goal = a.path[0] ?? slot.pos;
+        const toTarget = tmp.copy(goal).sub(a.pos);
         const dist = toTarget.length();
-        const walking = dist > 0.05;
+        const walking = dist > 0.05 || a.path.length > 1;
 
         let face: number;
         if (walking) {
@@ -197,7 +250,8 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
           a.stride += (step / 0.65) * Math.PI;
           face = Math.atan2(toTarget.x, toTarget.z);
         } else {
-          a.pos.copy(slot.pos);
+          a.pos.copy(goal);
+          if (a.path.length <= 1) a.pos.copy(slot.pos);
           face = Math.atan2(slot.look.x - a.pos.x, slot.look.z - a.pos.z);
         }
         // Turn smoothly toward where they're going or looking.
@@ -208,6 +262,7 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
         rig.group.rotation.y = a.heading;
 
         const playing = rally && onCourt.includes(a);
+        const swing = playing && ((a === from && u < 0.15) || (a === to && u > 0.85));
         // Shuffle sideways to meet the ball.
         if (playing) rig.group.position.z = a.pos.z + Math.sin(t * 1.7 + a.phase) * 0.6;
         animate(rig, {
@@ -216,11 +271,31 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
           stride: a.stride,
           t,
           seed: a.phase,
-          swing: playing && ((a === from && u < 0.15) || (a === to && u > 0.85)),
+          swing,
         });
+
+        // Sounds that go with what they're doing.
+        if (!walking && pl.activity === "working" && t > a.nextKey) {
+          hqSound.key(0.6);
+          a.nextKey = t + 0.07 + Math.random() * 0.22;
+        }
+        if (!walking && pl.activity === "workout") {
+          const rep = Math.floor((t * 2.6 + a.phase) / (Math.PI * 2));
+          if (rep !== a.rep) hqSound.thump(0.6);
+          a.rep = rep;
+          gymBusy = true;
+        }
+        if (swing && !a.swung) hqSound.hit();
+        a.swung = swing;
 
         office.screens[c.id].emissiveIntensity = pl.activity === "working" && !walking ? 0.9 + Math.sin(t * 8) * 0.15 : 0;
       }
+
+      // Gym TV plays while someone works out; the speakers pump to the beat.
+      office.tv.draw(t, gymBusy);
+      const pump = hqSound.beat(gymBusy);
+      for (const sp of office.speakers) sp.scale.setScalar(1 + pump * 0.04);
+      outside.update(dt);
 
       controls.update();
       renderer.render(scene, camera);
@@ -228,11 +303,21 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
       // Name tags and speech bubbles follow each agent's head.
       const w = el.clientWidth;
       const h = el.clientHeight;
-      for (const c of CREW) {
-        const tag = tagRefs.current[c.id];
-        if (!tag) continue;
+      // Project each head, then nudge tags up so names never sit on top of each other.
+      const spots = CREW.map((c) => {
         tmp.copy(agents[c.id].rig.group.position).setY(2.05).project(camera);
-        tag.style.transform = `translate(-50%, -100%) translate(${((tmp.x + 1) / 2) * w}px, ${((1 - tmp.y) / 2) * h}px)`;
+        return { id: c.id, x: ((tmp.x + 1) / 2) * w, y: ((1 - tmp.y) / 2) * h };
+      }).sort((a, b) => b.y - a.y);
+      const placed: { x: number; y: number }[] = [];
+      for (const sp of spots) {
+        for (let guard = 0; guard < 6; guard++) {
+          const hit = placed.find((q) => Math.abs(q.x - sp.x) < 58 && Math.abs(q.y - sp.y) < 19);
+          if (!hit) break;
+          sp.y = hit.y - 19;
+        }
+        placed.push(sp);
+        const tag = tagRefs.current[sp.id];
+        if (tag) tag.style.transform = `translate(-50%, -100%) translate(${sp.x}px, ${sp.y}px)`;
       }
     };
     loop();
@@ -302,6 +387,9 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
     <div className={`hq3d${full ? " full" : ""}`}>
       <div className="hq3d-stage" ref={mount}>
         <div className="hq3d-views">
+          <button onClick={() => hqSound.toggle()} aria-label={soundOn ? "Mute" : "Sound on"} className={soundOn ? "" : "off"}>
+            {soundOn ? "🔊" : "🔇"}
+          </button>
           <button className={view === "3d" ? "on" : ""} onClick={() => pickView("3d")}>3D</button>
           <button className={view === "top" ? "on" : ""} onClick={() => pickView("top")}>Top</button>
           <button onClick={() => pickView(view)} aria-label="Reset view">↺</button>
