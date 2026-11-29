@@ -1,123 +1,173 @@
-import { useEffect, useRef, useState } from "react";
-import { getJSON, uploadFile } from "../api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { getJSON } from "../api";
 import type { Options } from "../types";
+import { addUploads, clearFinished, removeUpload, retryUpload, useUploads, type UploadItem } from "../uploader";
 
-const AGENTS = [
-  { icon: "✂️", name: "Cutter", task: "Tanggal dead air" },
-  { icon: "📐", name: "Formatter", task: "9:16 / 4:5 sizing" },
-  { icon: "💬", name: "Captioner", task: "Subtitles" },
-  { icon: "🎵", name: "Music/SFX", task: "Background music" },
-  { icon: "🖼️", name: "Photo Enhancer", task: "Kulay at linaw" },
-  { icon: "📝", name: "Reporter", task: "Report + caption" },
-];
+const isImage = (f: File) => f.type.startsWith("image/") || /\.(jpe?g|png|heic|webp)$/i.test(f.name);
+const mb = (n: number) => (n / 1e6).toFixed(n > 1e8 ? 0 : 1) + " MB";
+
+function Thumb({ file }: { file: File }) {
+  const url = useMemo(() => URL.createObjectURL(file), [file]);
+  useEffect(() => () => URL.revokeObjectURL(url), [url]);
+  return isImage(file) ? <img src={url} alt="" loading="lazy" /> : <video src={url + "#t=0.1"} muted playsInline preload="metadata" />;
+}
 
 export function UploadPage() {
   const input = useRef<HTMLInputElement>(null);
-  const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState("");
+  const [picked, setPicked] = useState<File[]>([]);
   const [tracks, setTracks] = useState<string[]>([]);
-  const [progress, setProgress] = useState<number | null>(null);
-  const [error, setError] = useState("");
-  const [opts, setOpts] = useState<Options>({ aspect: "9:16", fit: "blur", removeSilence: true, captions: true, music: "" });
-  const isPhoto = file?.type.startsWith("image/");
+  const [opts, setOpts] = useState<Omit<Options, "aspect"> & { videoAspect: Options["aspect"]; photoAspect: Options["aspect"] }>({
+    videoAspect: "9:16", photoAspect: "4:5", fit: "blur", removeSilence: true, captions: true, music: "",
+  });
+  const uploads = useUploads();
+  const hasVideo = picked.some((f) => !isImage(f));
+  const hasPhoto = picked.some(isImage);
 
   useEffect(() => {
     getJSON<string[]>("/api/music").then(setTracks).catch(() => {});
   }, []);
 
-  function pick(f: File | undefined) {
-    if (!f) return;
-    setFile(f);
-    setError("");
-    if (preview) URL.revokeObjectURL(preview);
-    setPreview(URL.createObjectURL(f));
-    setOpts((o) => ({ ...o, aspect: f.type.startsWith("image/") ? "4:5" : "9:16" }));
+  function add(list: FileList | null) {
+    if (!list) return;
+    const seen = new Set(picked.map((f) => f.name + f.size));
+    setPicked((p) => [...p, ...[...list].filter((f) => !seen.has(f.name + f.size))]);
+    if (input.current) input.current.value = "";
   }
 
-  async function submit() {
-    if (!file) return;
-    setError("");
-    setProgress(0);
-    try {
-      const job = await uploadFile(file, opts, setProgress);
-      location.hash = `#/job/${job.id}`;
-    } catch (e) {
-      setError((e as Error).message);
-      setProgress(null);
-    }
+  function submit() {
+    const { videoAspect, photoAspect, ...rest } = opts;
+    addUploads(picked, (f) => ({ ...rest, aspect: isImage(f) ? photoAspect : videoAspect }));
+    setPicked([]);
   }
 
-  const set = <K extends keyof Options>(k: K, v: Options[K]) => setOpts((o) => ({ ...o, [k]: v }));
+  const set = <K extends keyof typeof opts>(k: K, v: (typeof opts)[K]) => setOpts((o) => ({ ...o, [k]: v }));
+  const total = picked.reduce((a, f) => a + f.size, 0);
+  const sizeSeg = (key: "videoAspect" | "photoAspect") => (
+    <div className="seg">
+      {(["9:16", "4:5", "1:1"] as const).map((a) => (
+        <button key={a} className={opts[key] === a ? "on" : ""} onClick={() => set(key, a)}>
+          {a === "9:16" ? "9:16 TikTok/Reels" : a === "4:5" ? "4:5 IG Feed" : "1:1"}
+        </button>
+      ))}
+    </div>
+  );
 
   return (
     <div className="page">
-      <input ref={input} type="file" accept="video/*,image/*" hidden onChange={(e) => pick(e.target.files?.[0])} />
+      <input ref={input} type="file" accept="video/*,image/*" multiple hidden onChange={(e) => add(e.target.files)} />
 
-      {!file ? (
+      {picked.length === 0 ? (
         <button className="dropzone" onClick={() => input.current?.click()}>
           <span className="big">＋</span>
-          <strong>Pumili ng video o photo</strong>
-          <small>Mula sa gallery o camera ng phone mo</small>
+          <strong>Pumili ng videos o photos</strong>
+          <small>Pwede madami sabay. Long-press para mag-select ng marami sa gallery.</small>
         </button>
       ) : (
-        <div className="preview" onClick={() => input.current?.click()}>
-          {isPhoto ? <img src={preview} alt="" /> : <video src={preview} muted playsInline controls />}
-          <small>{file.name} · {(file.size / 1e6).toFixed(1)} MB · tap para palitan</small>
-        </div>
+        <section className="picked">
+          <div className="picked-grid">
+            {picked.map((f, i) => (
+              <div key={f.name + f.size} className="picked-item">
+                <Thumb file={f} />
+                <button className="x" aria-label="Alisin" onClick={() => setPicked((p) => p.filter((_, j) => j !== i))}>×</button>
+                <small>{mb(f.size)}</small>
+              </div>
+            ))}
+            <button className="picked-add" onClick={() => input.current?.click()} aria-label="Magdagdag pa">＋</button>
+          </div>
+          <small className="muted">{picked.length} file · {mb(total)}</small>
+        </section>
       )}
 
-      <section className="card">
-        <h3>Size</h3>
-        <div className="seg">
-          {(["9:16", "4:5", "1:1"] as const).map((a) => (
-            <button key={a} className={opts.aspect === a ? "on" : ""} onClick={() => set("aspect", a)}>
-              {a === "9:16" ? "9:16 TikTok/Reels" : a === "4:5" ? "4:5 IG Feed" : "1:1"}
-            </button>
-          ))}
-        </div>
-        <div className="seg">
-          <button className={opts.fit === "blur" ? "on" : ""} onClick={() => set("fit", "blur")}>Blur background</button>
-          <button className={opts.fit === "crop" ? "on" : ""} onClick={() => set("fit", "crop")}>Crop to fill</button>
-        </div>
-        {!isPhoto && (
-          <>
-            <label className="toggle">
-              <span>✂️ Tanggalin ang dead air</span>
-              <input type="checkbox" checked={opts.removeSilence} onChange={(e) => set("removeSilence", e.target.checked)} />
-            </label>
-            <label className="toggle">
-              <span>💬 Lagyan ng subtitles</span>
-              <input type="checkbox" checked={opts.captions} onChange={(e) => set("captions", e.target.checked)} />
-            </label>
-            <label className="toggle">
-              <span>🎵 Background music</span>
-              <select value={opts.music} onChange={(e) => set("music", e.target.value)}>
-                <option value="">Wala</option>
-                {tracks.map((t) => (
-                  <option key={t} value={t}>{t.replace(/\.\w+$/, "")}</option>
-                ))}
-              </select>
-            </label>
-          </>
-        )}
-      </section>
-
-      {error && <p className="error">{error}</p>}
-
-      <button className="primary" disabled={!file || progress !== null} onClick={submit}>
-        {progress === null ? "Ipa-edit sa mga agents" : progress < 100 ? `Uploading ${progress}%` : "Sinisimulan..."}
-      </button>
-      {progress !== null && <div className="bar"><div style={{ width: `${progress}%` }} /></div>}
-
-      <section className="agents-grid">
-        {AGENTS.map((a) => (
-          <div key={a.name} className="agent-mini">
-            <span>{a.icon}</span>
-            <strong>{a.name}</strong>
-            <small>{a.task}</small>
+      {picked.length > 0 && (
+        <section className="card">
+          {hasVideo && (
+            <>
+              <h3>Video size</h3>
+              {sizeSeg("videoAspect")}
+            </>
+          )}
+          {hasPhoto && (
+            <>
+              <h3>Photo size</h3>
+              {sizeSeg("photoAspect")}
+            </>
+          )}
+          <div className="seg">
+            <button className={opts.fit === "blur" ? "on" : ""} onClick={() => set("fit", "blur")}>Blur background</button>
+            <button className={opts.fit === "crop" ? "on" : ""} onClick={() => set("fit", "crop")}>Crop to fill</button>
           </div>
-        ))}
-      </section>
+          {hasVideo && (
+            <>
+              <label className="toggle">
+                <span>✂️ Tanggalin ang dead air</span>
+                <input type="checkbox" checked={opts.removeSilence} onChange={(e) => set("removeSilence", e.target.checked)} />
+              </label>
+              <label className="toggle">
+                <span>💬 Lagyan ng subtitles</span>
+                <input type="checkbox" checked={opts.captions} onChange={(e) => set("captions", e.target.checked)} />
+              </label>
+              <label className="toggle">
+                <span>🎵 Background music</span>
+                <select value={opts.music} onChange={(e) => set("music", e.target.value)}>
+                  <option value="">Wala</option>
+                  {tracks.map((t) => (
+                    <option key={t} value={t}>{t.replace(/\.\w+$/, "")}</option>
+                  ))}
+                </select>
+              </label>
+            </>
+          )}
+        </section>
+      )}
+
+      {picked.length > 0 && (
+        <button className="primary" onClick={submit}>
+          Ipa-edit sa mga agents ({picked.length})
+        </button>
+      )}
+
+      {uploads.length > 0 && <UploadList items={uploads} />}
     </div>
+  );
+}
+
+const LABEL: Record<UploadItem["status"], string> = {
+  waiting: "Nakapila",
+  uploading: "Ina-upload",
+  processing: "Na-upload ✓",
+  error: "Hindi na-upload",
+};
+
+function UploadList({ items }: { items: UploadItem[] }) {
+  const finished = items.filter((i) => i.status === "processing").length;
+  return (
+    <section className="card uploads">
+      <div className="uploads-head">
+        <h3>Uploads</h3>
+        {finished > 0 && <button className="link" onClick={clearFinished}>Linisin</button>}
+      </div>
+      {items.map((i) => (
+        <div key={i.key} className={`upload-row ${i.status}`}>
+          <div className="upload-thumb"><Thumb file={i.file} /></div>
+          <div className="upload-info">
+            <strong>{i.file.name}</strong>
+            <small>
+              {LABEL[i.status]}
+              {i.status === "uploading" && ` ${Math.round(i.progress * 100)}% · ${mb(i.file.size)}`}
+              {i.note && ` · ${i.note}`}
+              {i.error && ` · ${i.error}`}
+            </small>
+            {(i.status === "uploading" || i.status === "waiting") && (
+              <div className="bar"><div style={{ width: `${i.progress * 100}%` }} /></div>
+            )}
+          </div>
+          {i.status === "processing" && i.jobId && <a className="chip" href={`#/job/${i.jobId}`}>Tingnan</a>}
+          {i.status === "error" && <button className="chip" onClick={() => retryUpload(i.key)}>Ulitin</button>}
+          {(i.status === "error" || i.status === "waiting") && (
+            <button className="x-inline" aria-label="Alisin" onClick={() => removeUpload(i.key)}>×</button>
+          )}
+        </div>
+      ))}
+    </section>
   );
 }

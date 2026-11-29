@@ -7,8 +7,10 @@ import multer from "multer";
 import { z } from "zod";
 import { listTracks } from "./agents/music.js";
 import { config } from "./config.js";
-import { planTasks, runPipeline } from "./pipeline.js";
-import { getJob, jobDir, listJobs, loadJobs, saveJob } from "./store.js";
+import { planTasks } from "./pipeline.js";
+import { enqueue, queueLength } from "./queue.js";
+import { getJob, jobDir, listJobs, loadJobs, saveJob, unfinishedJobs } from "./store.js";
+import { CHUNK_SIZE, finishUpload, getUpload, missingChunks, partPath, startUpload, sweepUploads, writeChunk } from "./uploads.js";
 import type { Job } from "./types.js";
 
 const OptionsSchema = z.object({
@@ -21,6 +23,20 @@ const OptionsSchema = z.object({
 
 fs.mkdirSync(path.join(config.dataDir, "uploads"), { recursive: true });
 loadJobs();
+// Server restarted mid-job: start those jobs over instead of leaving them stuck.
+for (const job of unfinishedJobs()) {
+  if (!fs.existsSync(path.join(config.dataDir, job.input))) {
+    job.status = "failed";
+    saveJob(job);
+    continue;
+  }
+  job.status = "queued";
+  job.tasks = planTasks(job);
+  saveJob(job);
+  enqueue(job);
+}
+sweepUploads();
+setInterval(() => sweepUploads(), 3600 * 1000).unref();
 
 const upload = multer({
   dest: path.join(config.dataDir, "uploads"),
@@ -31,7 +47,14 @@ export const app = express();
 app.use(express.json());
 
 app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, version: config.version, claude: config.hasClaude, captions: Boolean(config.whisperBin && config.whisperModel) });
+  res.json({
+    ok: true,
+    version: config.version,
+    claude: config.hasClaude,
+    captions: Boolean(config.whisperBin && config.whisperModel),
+    queue: queueLength(),
+    deploy: Boolean(config.deployHook && config.adminKey),
+  });
 });
 
 app.get("/api/music", async (_req, res) => res.json(await listTracks()));
@@ -45,8 +68,13 @@ app.get("/api/jobs/:id", (req, res) => {
 });
 
 type CreateResult = { job: Job } | { error: string };
+interface IncomingFile {
+  path: string;
+  originalname: string;
+  mimetype: string;
+}
 
-function createJob(file: Express.Multer.File | undefined, rawOptions: unknown): CreateResult {
+function createJob(file: IncomingFile | undefined, rawOptions: unknown): CreateResult {
   if (!file) return { error: "Walang file na na-upload" };
   const kind = file.mimetype.startsWith("video/") ? "video" : file.mimetype.startsWith("image/") ? "photo" : null;
   if (!kind) {
@@ -55,7 +83,10 @@ function createJob(file: Express.Multer.File | undefined, rawOptions: unknown): 
   }
   let given: Record<string, unknown>;
   try {
-    given = typeof rawOptions === "string" && rawOptions ? JSON.parse(rawOptions) : {};
+    given =
+      typeof rawOptions === "string" && rawOptions ? JSON.parse(rawOptions)
+      : rawOptions && typeof rawOptions === "object" ? (rawOptions as Record<string, unknown>)
+      : {};
   } catch {
     return { error: "Invalid options" };
   }
@@ -80,7 +111,7 @@ function createJob(file: Express.Multer.File | undefined, rawOptions: unknown): 
   };
   job.tasks = planTasks(job);
   saveJob(job);
-  runPipeline(job).catch((err) => console.error("pipeline crashed", job.id, err));
+  enqueue(job);
   return { job };
 }
 
@@ -90,10 +121,71 @@ app.post("/api/jobs", upload.single("file"), (req, res) => {
   res.status(201).json(r.job);
 });
 
+// ---- Chunked uploads: start, send pieces (retry any piece), then complete ----
+app.post("/api/uploads", (req, res) => {
+  const { name, type, size, options } = req.body ?? {};
+  const r = startUpload(String(name ?? ""), String(type ?? ""), Number(size), options);
+  if ("error" in r) return res.status(400).json({ error: r.error });
+  res.status(201).json({ id: r.id, chunkSize: CHUNK_SIZE, chunks: r.chunks });
+});
+
+app.get("/api/uploads/:id", (req, res) => {
+  const s = getUpload(req.params.id);
+  if (!s) return res.status(404).json({ error: "Wala na ang upload na ito" });
+  res.json({ id: s.id, chunkSize: CHUNK_SIZE, chunks: s.chunks, missing: missingChunks(s) });
+});
+
+app.put(
+  "/api/uploads/:id/chunks/:index",
+  express.raw({ type: () => true, limit: CHUNK_SIZE + 1024 }),
+  async (req, res) => {
+    const s = getUpload(String(req.params.id));
+    if (!s) return res.status(404).json({ error: "Wala na ang upload na ito" });
+    const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    const err = await writeChunk(s, Number(req.params.index), body);
+    if (err) return res.status(400).json({ error: err });
+    res.json({ ok: true, received: s.received.length, chunks: s.chunks });
+  },
+);
+
+app.post("/api/uploads/:id/complete", (req, res) => {
+  const s = getUpload(req.params.id);
+  if (!s) return res.status(404).json({ error: "Wala na ang upload na ito" });
+  const missing = missingChunks(s);
+  if (missing.length) return res.status(409).json({ error: "Kulang pa ang pieces", missing });
+  const r = createJob({ path: partPath(s.id), originalname: s.name, mimetype: s.type }, s.options);
+  if ("error" in r) return res.status(400).json({ error: r.error });
+  finishUpload(s);
+  res.status(201).json(r.job);
+});
+
+// ---- Admin: one-tap deploy from the app (calls Render's Deploy Hook) ----
+const sameKey = (a: string, b: string) => {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+};
+
+app.post("/api/admin/deploy", async (req, res) => {
+  if (!config.adminKey || !config.deployHook) {
+    return res.status(503).json({ error: "Hindi pa naka-set ang ADMIN_KEY at RENDER_DEPLOY_HOOK_URL sa Render" });
+  }
+  const key = String(req.get("x-admin-key") ?? "");
+  if (!sameKey(key, config.adminKey)) return res.status(401).json({ error: "Mali ang admin key" });
+  try {
+    const r = await fetch(config.deployHook, { method: "POST" });
+    if (!r.ok) return res.status(502).json({ error: `Render said ${r.status}` });
+    res.json({ ok: true, from: config.version });
+  } catch (err) {
+    res.status(502).json({ error: (err as Error).message });
+  }
+});
+
 // PWA share target: "Share" a video/photo from the phone gallery straight into the app.
-app.post("/share", upload.single("file"), (req, res) => {
-  const r = createJob(req.file, "");
-  res.redirect(303, "error" in r ? "/#/" : `/#/job/${r.job.id}`);
+app.post("/share", upload.array("file", 30), (req, res) => {
+  const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+  const jobs = files.map((f) => createJob(f, "")).filter((r): r is { job: Job } => "job" in r);
+  res.redirect(303, jobs.length === 1 ? `/#/job/${jobs[0].job.id}` : jobs.length ? "/#/jobs" : "/#/");
 });
 
 // ?download=1 makes the browser save the file instead of playing it (needed inside the Android app).

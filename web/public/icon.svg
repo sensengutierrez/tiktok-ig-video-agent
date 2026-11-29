@@ -1,1 +1,24 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#0f0f14"/><rect x="136" y="96" width="240" height="320" rx="36" fill="none" stroke="#ff3b6b" stroke-width="28"/><path d="M226 196v120l100-60z" fill="#25f4ee"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff3b6b"/>
+      <stop offset="0.55" stop-color="#b0389f"/>
+      <stop offset="1" stop-color="#4f46e5"/>
+    </linearGradient>
+    <linearGradient id="clip" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#f1e9ff"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+  <!-- phone-shaped 9:16 clip -->
+  <rect x="150" y="104" width="196" height="304" rx="40" fill="url(#clip)"/>
+  <!-- play -->
+  <path d="M222 205c0-12 13-19 23-13l78 46c10 6 10 20 0 26l-78 46c-10 6-23-1-23-13z" fill="#ff3b6b"/>
+  <!-- AI sparkle -->
+  <path d="M372 92c6 34 16 44 50 50-34 6-44 16-50 50-6-34-16-44-50-50 34-6 44-16 50-50z" fill="#25f4ee" stroke="#13131c" stroke-width="10" stroke-linejoin="round"/>
+  <!-- three agent dots -->
+  <circle cx="206" cy="368" r="11" fill="#4f46e5"/>
+  <circle cx="248" cy="368" r="11" fill="#b0389f"/>
+  <circle cx="290" cy="368" r="11" fill="#ff3b6b"/>
+</svg>

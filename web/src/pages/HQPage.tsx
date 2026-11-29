@@ -6,7 +6,7 @@ import type { Job } from "../types";
 const isActive = (j: Job) => j.status === "running" || j.status === "queued";
 
 /** Full-screen HQ. Stays mounted while you switch tabs so coming back is instant. */
-export function HQPage({ visible }: { visible: boolean }) {
+export function HQPage({ visible, embed = false }: { visible: boolean; embed?: boolean }) {
   const [jobs, setJobs] = useState<Job[]>([]);
   useEffect(() => {
     if (!visible) return;
@@ -26,9 +26,9 @@ export function HQPage({ visible }: { visible: boolean }) {
   const running = active?.tasks.find((t) => t.status === "running");
 
   return (
-    <div className="hq-full">
+    <div className={`hq-full${embed ? " embed" : ""}`}>
       <HQ tasks={active?.tasks ?? []} active={Boolean(active)} full visible={visible} />
-      <a className="hq-status-card" href={active ? `#/job/${active.id}` : "#/jobs"}>
+      <a className="hq-status-card" href={embed ? undefined : active ? `#/job/${active.id}` : "#/jobs"}>
         <strong>{active ? `Ine-edit: ${active.originalName}` : "Walang ginagawa ang crew"}</strong>
         <small>
           {active
@@ -38,7 +38,7 @@ export function HQPage({ visible }: { visible: boolean }) {
             : "Tennis at workout muna sila 🎾💪"}
         </small>
       </a>
-      <a className="fab" href="#/upload" aria-label="Mag-upload">＋</a>
+      {!embed && <a className="fab" href="#/upload" aria-label="Mag-upload">＋</a>}
     </div>
   );
 }
