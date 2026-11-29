@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getJSON } from "../api";
-import { HQ } from "../hq/HQ";
+import { HQ } from "../hq/LazyHQ";
 import type { Job } from "../types";
 import { StatusPill } from "./StatusPill";
 
@@ -26,7 +26,7 @@ export function HQPage() {
   const running = active?.tasks.find((t) => t.status === "running");
 
   return (
-    <div className="page">
+    <div className="page wide">
       <div className="hq-status">
         <div>
           <strong>{active ? `Ine-edit: ${active.originalName}` : "Walang ginagawa ang crew"}</strong>
