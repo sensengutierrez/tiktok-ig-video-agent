@@ -1,4 +1,5 @@
-export type MediaKind = "video" | "photo";
+/** "montage" joins several videos and photos into one video. */
+export type MediaKind = "video" | "photo" | "montage";
 export type AgentId = "cutter" | "formatter" | "captioner" | "music" | "photo" | "reporter";
 export type TaskStatus = "queued" | "running" | "done" | "skipped" | "failed";
 export type JobStatus = "queued" | "running" | "done" | "failed";
@@ -48,9 +49,17 @@ export interface Job {
   status: JobStatus;
   options: JobOptions;
   input: string;
+  /** Montage only: the files to join, in order (paths relative to the data dir). */
+  inputs?: MontageItem[];
   tasks: AgentTask[];
   finalOutput?: string;
   report?: JobReport;
+}
+
+export interface MontageItem {
+  kind: "video" | "photo";
+  path: string;
+  name: string;
 }
 
 export interface AgentContext {

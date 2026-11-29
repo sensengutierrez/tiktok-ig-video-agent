@@ -10,8 +10,11 @@ import { config } from "./config.js";
 import { planTasks } from "./pipeline.js";
 import { enqueue, queueLength } from "./queue.js";
 import { getJob, jobDir, listJobs, loadJobs, saveJob, unfinishedJobs } from "./store.js";
-import { CHUNK_SIZE, finishUpload, getUpload, missingChunks, partPath, startUpload, sweepUploads, writeChunk } from "./uploads.js";
-import type { Job } from "./types.js";
+import { CHUNK_SIZE, finishUpload, getUpload, holdUpload, missingChunks, partPath, startUpload, sweepUploads, writeChunk } from "./uploads.js";
+import type { Job, MontageItem } from "./types.js";
+
+/** Most files one montage can join. */
+export const MONTAGE_MAX = 30;
 
 const OptionsSchema = z.object({
   aspect: z.enum(["9:16", "4:5", "1:1"]).default("9:16"),
@@ -74,13 +77,9 @@ interface IncomingFile {
   mimetype: string;
 }
 
-function createJob(file: IncomingFile | undefined, rawOptions: unknown): CreateResult {
-  if (!file) return { error: "Walang file na na-upload" };
-  const kind = file.mimetype.startsWith("video/") ? "video" : file.mimetype.startsWith("image/") ? "photo" : null;
-  if (!kind) {
-    fs.rmSync(file.path, { force: true });
-    return { error: "Video o photo lang ang pwede" };
-  }
+const kindOf = (mime: string) => (mime.startsWith("video/") ? "video" : mime.startsWith("image/") ? "photo" : null);
+
+function parseOptions(rawOptions: unknown): { given: Record<string, unknown>; options: Job["options"] } | { error: string } {
   let given: Record<string, unknown>;
   try {
     given =
@@ -92,7 +91,19 @@ function createJob(file: IncomingFile | undefined, rawOptions: unknown): CreateR
   }
   const parsed = OptionsSchema.safeParse(given);
   if (!parsed.success) return { error: "Invalid options" };
-  const options = parsed.data;
+  return { given, options: parsed.data };
+}
+
+function createJob(file: IncomingFile | undefined, rawOptions: unknown): CreateResult {
+  if (!file) return { error: "Walang file na na-upload" };
+  const kind = kindOf(file.mimetype);
+  if (!kind) {
+    fs.rmSync(file.path, { force: true });
+    return { error: "Video o photo lang ang pwede" };
+  }
+  const o = parseOptions(rawOptions);
+  if ("error" in o) return o;
+  const { given, options } = o;
   if (kind === "photo" && !("aspect" in given)) options.aspect = "4:5";
 
   const id = crypto.randomUUID().slice(0, 8);
@@ -153,10 +164,55 @@ app.post("/api/uploads/:id/complete", (req, res) => {
   if (!s) return res.status(404).json({ error: "Wala na ang upload na ito" });
   const missing = missingChunks(s);
   if (missing.length) return res.status(409).json({ error: "Kulang pa ang pieces", missing });
+  // Part of a montage: keep the file until every piece is in, then POST /api/montage.
+  if (req.body?.hold === true) {
+    holdUpload(s);
+    return res.json({ id: s.id, held: true });
+  }
   const r = createJob({ path: partPath(s.id), originalname: s.name, mimetype: s.type }, s.options);
   if ("error" in r) return res.status(400).json({ error: r.error });
   finishUpload(s);
   res.status(201).json(r.job);
+});
+
+// ---- Montage: join several finished uploads (videos and photos) into one video ----
+app.post("/api/montage", (req, res) => {
+  const ids: unknown = req.body?.uploads;
+  if (!Array.isArray(ids) || ids.length < 2) return res.status(400).json({ error: "Pumili ng 2 o higit pang files" });
+  if (ids.length > MONTAGE_MAX) return res.status(400).json({ error: `Hanggang ${MONTAGE_MAX} files lang bawat montage` });
+  if (new Set(ids).size !== ids.length) return res.status(400).json({ error: "May dobleng file" });
+  const sessions = ids.map((id) => getUpload(String(id)));
+  const missing = ids.filter((_, i) => !sessions[i] || !sessions[i]!.held || missingChunks(sessions[i]!).length);
+  if (missing.length) return res.status(409).json({ error: "May files na hindi pa tapos mag-upload", missing });
+  const o = parseOptions(req.body?.options ?? {});
+  if ("error" in o) return res.status(400).json({ error: o.error });
+
+  const id = crypto.randomUUID().slice(0, 8);
+  fs.mkdirSync(jobDir(id), { recursive: true });
+  const inputs: MontageItem[] = sessions.map((s, i) => {
+    const kind = kindOf(s!.type) ?? "photo";
+    const ext = path.extname(s!.name).toLowerCase() || (kind === "video" ? ".mp4" : ".jpg");
+    const abs = path.join(jobDir(id), `in-${String(i).padStart(2, "0")}${ext}`);
+    fs.renameSync(partPath(s!.id), abs);
+    finishUpload(s!);
+    return { kind, name: s!.name, path: path.relative(config.dataDir, abs) };
+  });
+  const videos = inputs.filter((x) => x.kind === "video").length;
+  const job: Job = {
+    id,
+    kind: "montage",
+    options: o.options,
+    originalName: `Montage: ${videos} video, ${inputs.length - videos} photo`,
+    createdAt: new Date().toISOString(),
+    status: "queued",
+    input: inputs[0].path,
+    inputs,
+    tasks: [],
+  };
+  job.tasks = planTasks(job);
+  saveJob(job);
+  enqueue(job);
+  res.status(201).json(job);
 });
 
 // ---- Admin: one-tap deploy from the app (calls Render's Deploy Hook) ----

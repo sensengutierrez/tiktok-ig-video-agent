@@ -14,7 +14,7 @@ export interface AgentTask {
 }
 export interface Job {
   id: string;
-  kind: "video" | "photo";
+  kind: "video" | "photo" | "montage";
   originalName: string;
   createdAt: string;
   status: "queued" | "running" | "done" | "failed";

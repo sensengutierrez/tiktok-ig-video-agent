@@ -43,8 +43,11 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         val uri = Uri.parse(inputData.getString(KEY_URI) ?: return@withContext failure("Walang file"))
         val options = inputData.getString(KEY_OPTIONS) ?: "{}"
         val name = inputData.getString(KEY_NAME) ?: "file"
+        val group = inputData.getString(KEY_GROUP)
+        val index = inputData.getInt(KEY_INDEX, 0)
         try {
-            gate.withPermit { upload(uri, name, JSONObject(options)) }
+            if (group != null) heldAlready(group, index, name)?.let { return@withContext it }
+            gate.withPermit { upload(uri, name, JSONObject(options), group, index) }
         } catch (e: HttpError) {
             // 4xx = the server refused this file; retrying won't help.
             if (e.code in 400..499 && e.code != 404 && e.code != 409) failure(e.message ?: "Error")
@@ -61,7 +64,18 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
 
     private fun failure(msg: String) = Result.failure(workDataOf(KEY_ERROR to msg))
 
-    private suspend fun upload(uri: Uri, name: String, options: JSONObject): Result {
+    /** Part of a montage that went up on an earlier try and the server still holds: nothing to send. */
+    private fun heldAlready(group: String, index: Int, name: String): Result? {
+        val id = MontageWorker.heldId(applicationContext, group, index) ?: return null
+        return try {
+            val s = JSONObject(Http.get("${Prefs.server(applicationContext)}/api/uploads/$id"))
+            if (s.getJSONArray("missing").length() == 0) Result.success(workDataOf(KEY_UPLOAD to id, KEY_NAME to name)) else null
+        } catch (e: IOException) {
+            null
+        }
+    }
+
+    private suspend fun upload(uri: Uri, name: String, options: JSONObject, group: String?, index: Int): Result {
         val ctx = applicationContext
         val server = Prefs.server(ctx)
         val cr = ctx.contentResolver
@@ -121,6 +135,13 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             }
         }
 
+        if (group != null) {
+            // Keep it on the server until the whole montage is up.
+            Http.postJson("$server/api/uploads/$uploadId/complete", JSONObject().put("hold", true))
+            saved.edit().remove(key).apply()
+            MontageWorker.saveHeld(ctx, group, index, uploadId!!)
+            return Result.success(workDataOf(KEY_UPLOAD to uploadId, KEY_NAME to name))
+        }
         val job = JSONObject(Http.postJson("$server/api/uploads/$uploadId/complete"))
         saved.edit().remove(key).apply()
         val jobId = job.getString("id")
@@ -198,6 +219,9 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         const val KEY_PROGRESS = "progress"
         const val KEY_JOB = "jobId"
         const val KEY_ERROR = "error"
+        const val KEY_GROUP = "group"
+        const val KEY_INDEX = "index"
+        const val KEY_UPLOAD = "uploadId"
 
         /** Two files at a time: quicker on good signal, gentle on a weak one. */
         private val gate = Semaphore(2)
@@ -208,22 +232,31 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             } ?: uri.lastPathSegment ?: "file"
 
         fun enqueue(ctx: Context, uri: Uri, options: JSONObject) {
+            WorkManager.getInstance(ctx).enqueue(request(ctx, uri, options))
+        }
+
+        /** One file's upload. With a group, the file is kept on the server for a montage. */
+        fun request(ctx: Context, uri: Uri, options: JSONObject, group: String? = null, index: Int = 0): androidx.work.OneTimeWorkRequest {
             try {
                 ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (_: SecurityException) {
                 // Not every source allows it; the upload usually starts right away anyway.
             }
             val name = displayName(ctx, uri)
-            val req = OneTimeWorkRequestBuilder<UploadWorker>()
-                .setInputData(workDataOf(KEY_URI to uri.toString(), KEY_NAME to name, KEY_OPTIONS to options.toString()))
+            val data = workDataOf(
+                KEY_URI to uri.toString(), KEY_NAME to name, KEY_OPTIONS to options.toString(),
+                KEY_GROUP to group, KEY_INDEX to index,
+            )
+            val b = OneTimeWorkRequestBuilder<UploadWorker>()
+                .setInputData(data)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
                 .addTag(TAG)
                 .addTag("name:$name")
                 .addTag("uri:$uri")
                 .addTag("opts:$options")
-                .build()
-            WorkManager.getInstance(ctx).enqueue(req)
+            if (group != null) b.addTag("group:$group")
+            return b.build()
         }
 
     }

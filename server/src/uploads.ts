@@ -20,6 +20,8 @@ export interface UploadSession {
   chunks: number;
   received: number[];
   createdAt: string;
+  /** Finished but kept for a montage instead of starting its own job. */
+  held?: boolean;
 }
 
 const dir = () => path.join(config.dataDir, "uploads");
@@ -76,6 +78,11 @@ export async function writeChunk(s: UploadSession, index: number, data: Buffer):
 
 export const missingChunks = (s: UploadSession) =>
   Array.from({ length: s.chunks }, (_, i) => i).filter((i) => !s.received.includes(i));
+
+export function holdUpload(s: UploadSession): void {
+  s.held = true;
+  save(s);
+}
 
 export function finishUpload(s: UploadSession): void {
   sessions.delete(s.id);

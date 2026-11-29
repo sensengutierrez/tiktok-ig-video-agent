@@ -19,8 +19,11 @@ export function rulesReport(job: Job, tasks: AgentTask[]): JobReport {
     ? done.map((t) => `${t.title}: ${t.summary}`).join(" ")
     : "Walang binago ang mga agent sa file na ito.";
   return {
-    caption: job.kind === "video" ? "Bagong upload! 🎬" : "New post ✨",
-    hashtags: job.kind === "video" ? ["#fyp", "#tiktokph", "#reels", "#viral"] : ["#instagood", "#photooftheday", "#ph"],
+    caption: job.kind === "video" ? "Bagong upload! 🎬" : job.kind === "montage" ? "Mga moments na 'to 💫" : "New post ✨",
+    hashtags:
+      job.kind === "photo" ? ["#instagood", "#photooftheday", "#ph"]
+      : job.kind === "montage" ? ["#fyp", "#photodump", "#reels", "#tiktokph"]
+      : ["#fyp", "#tiktokph", "#reels", "#viral"],
     summary,
     generatedBy: "rules",
   };
@@ -45,7 +48,8 @@ async function claudeReport(job: Job, tasks: AgentTask[], transcript: string): P
       {
         role: "user",
         content:
-          `File type: ${job.kind}\nOriginal file name: ${job.originalName}\n` +
+          `File type: ${job.kind === "montage" ? `montage of ${job.inputs?.length ?? 0} videos/photos joined into one video` : job.kind}\n` +
+          `Original file name: ${job.originalName}\n` +
           `Agent work log:\n${work}\n\nTranscript:\n${transcript || "(none)"}`,
       },
     ],
@@ -60,7 +64,7 @@ export const reporter: Agent = {
   id: "reporter",
   title: "Reporter",
   task: "Gumawa ng report, caption at hashtags",
-  appliesTo: ["video", "photo"],
+  appliesTo: ["video", "photo", "montage"],
   async run(ctx): Promise<AgentResult> {
     const transcript = typeof ctx.shared.transcript === "string" ? ctx.shared.transcript : "";
     let report = rulesReport(ctx.job, ctx.job.tasks);

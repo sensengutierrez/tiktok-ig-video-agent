@@ -1,6 +1,7 @@
 import path from "node:path";
 import { ENCODE, ffmpeg, frameSize, probe } from "../ffmpeg.js";
 import type { Agent, AgentResult } from "../types.js";
+import { buildMontage } from "./montage.js";
 
 /** A quarter of a size, rounded to an even number (video sizes must be even). */
 const q = (n: number) => Math.round(n / 8) * 2;
@@ -22,8 +23,9 @@ export const formatter: Agent = {
   id: "formatter",
   title: "Formatter",
   task: "I-format sa tamang size (9:16 para sa TikTok/Reels)",
-  appliesTo: ["video"],
+  appliesTo: ["video", "montage"],
   async run(ctx): Promise<AgentResult> {
+    if (ctx.job.kind === "montage") return buildMontage(ctx);
     const { w, h } = frameSize(ctx.job.options.aspect);
     const info = await probe(ctx.inputPath);
     const out = path.join(ctx.workDir, "02-format.mp4");

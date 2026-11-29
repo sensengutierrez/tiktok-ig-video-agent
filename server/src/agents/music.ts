@@ -17,7 +17,7 @@ export const music: Agent = {
   id: "music",
   title: "Music/SFX",
   task: "Maglagay ng background music na humihina kapag may nagsasalita",
-  appliesTo: ["video"],
+  appliesTo: ["video", "montage"],
   async run(ctx): Promise<AgentResult> {
     const wanted = ctx.job.options.music;
     if (!wanted) return { status: "skipped", summary: "Walang napiling music." };

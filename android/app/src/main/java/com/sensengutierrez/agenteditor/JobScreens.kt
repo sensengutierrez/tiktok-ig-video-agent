@@ -126,7 +126,7 @@ fun JobsScreen(server: String, onOpen: (String) -> Unit) {
                         if (j.kind == "photo" && j.finalOutput != null) {
                             AsyncImage(model = server + j.finalOutput, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
                         } else {
-                            Text(if (j.kind == "photo") "🖼️" else "🎬", fontSize = 24.sp)
+                            Text(when (j.kind) { "photo" -> "🖼️"; "montage" -> "🎞️"; else -> "🎬" }, fontSize = 24.sp)
                         }
                     }
                     Spacer(Modifier.width(12.dp))

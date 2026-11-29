@@ -70,6 +70,7 @@ fun UploadScreen(server: String, preselected: List<Uri>, onConsumed: () -> Unit,
     var captions by remember { mutableStateOf(true) }
     var music by remember { mutableStateOf("") }
     var tracks by remember { mutableStateOf<List<String>>(emptyList()) }
+    var combine by remember { mutableStateOf(false) }
 
     LaunchedEffect(preselected) {
         if (preselected.isNotEmpty()) {
@@ -85,8 +86,9 @@ fun UploadScreen(server: String, preselected: List<Uri>, onConsumed: () -> Unit,
     val pick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
 
     val works by remember { WorkManager.getInstance(ctx).getWorkInfosByTagFlow(UploadWorker.TAG) }.collectAsState(initial = emptyList())
+    val together = combine && picked.size >= 2
     val hasVideo = picked.any { !isImage(ctx, it) }
-    val hasPhoto = picked.any { isImage(ctx, it) }
+    val hasPhoto = picked.any { isImage(ctx, it) } && !together
 
     LazyColumn(
         Modifier.fillMaxWidth().background(Bg),
@@ -128,11 +130,27 @@ fun UploadScreen(server: String, preselected: List<Uri>, onConsumed: () -> Unit,
             }
         }
 
+        if (picked.size >= 2) {
+            item {
+                Card {
+                    Choice(listOf("each" to "Isa-isang i-edit", "one" to "🎞️ Pagsamahin sa isang video"), if (together) "one" else "each") {
+                        combine = it == "one"
+                    }
+                    Text(
+                        if (together) "Gagawing isang video ang ${picked.size} files, sunod-sunod ayon sa pagkakapili. " +
+                            "Ang photos ay 3 segundo bawat isa na may slow zoom, may fade sa pagitan."
+                        else "Bawat file ay may sariling edit.",
+                        color = Muted, fontSize = 13.sp,
+                    )
+                }
+            }
+        }
+
         if (picked.isNotEmpty()) {
             item {
                 Card {
-                    if (hasVideo) {
-                        Label("Video size")
+                    if (hasVideo || together) {
+                        Label(if (together) "Size ng video" else "Video size")
                         Choice(listOf("9:16" to "9:16 TikTok", "4:5" to "4:5 IG", "1:1" to "1:1"), videoAspect) { videoAspect = it }
                     }
                     if (hasPhoto) {
@@ -140,9 +158,11 @@ fun UploadScreen(server: String, preselected: List<Uri>, onConsumed: () -> Unit,
                         Choice(listOf("9:16" to "9:16 TikTok", "4:5" to "4:5 IG", "1:1" to "1:1"), photoAspect) { photoAspect = it }
                     }
                     Choice(listOf("blur" to "Blur background", "crop" to "Crop to fill"), fit) { fit = it }
-                    if (hasVideo) {
+                    if (hasVideo && !together) {
                         Toggle("✂️ Tanggalin ang dead air", removeSilence) { removeSilence = it }
                         Toggle("💬 Lagyan ng subtitles", captions) { captions = it }
+                    }
+                    if (hasVideo || together) {
                         if (tracks.isNotEmpty()) {
                             Label("🎵 Background music")
                             Choice(listOf("" to "Wala") + tracks.map { it to it.substringBeforeLast('.') }, music) { music = it }
@@ -153,7 +173,11 @@ fun UploadScreen(server: String, preselected: List<Uri>, onConsumed: () -> Unit,
             item {
                 Button(
                     onClick = {
-                        picked.forEach { uri ->
+                        if (together) {
+                            val opts = JSONObject().put("aspect", videoAspect).put("fit", fit)
+                                .put("removeSilence", false).put("captions", false).put("music", music)
+                            MontageWorker.enqueue(ctx, picked.toList(), opts)
+                        } else picked.forEach { uri ->
                             val opts = JSONObject()
                                 .put("aspect", if (isImage(ctx, uri)) photoAspect else videoAspect)
                                 .put("fit", fit).put("removeSilence", removeSilence).put("captions", captions).put("music", music)
@@ -164,7 +188,12 @@ fun UploadScreen(server: String, preselected: List<Uri>, onConsumed: () -> Unit,
                     modifier = Modifier.fillMaxWidth().height(54.dp),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Pink),
-                ) { Text("Ipa-edit sa mga agents (${picked.size})", fontWeight = FontWeight.Bold) }
+                ) {
+                    Text(
+                        if (together) "Gawing isang video (${picked.size})" else "Ipa-edit sa mga agents (${picked.size})",
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
         }
 
@@ -187,13 +216,20 @@ private fun UploadRow(w: WorkInfo, onOpenJob: (String) -> Unit) {
     val uri = w.tags.firstOrNull { it.startsWith("uri:") }?.removePrefix("uri:")
     val progress = w.progress.getFloat(UploadWorker.KEY_PROGRESS, 0f)
     val jobId = w.outputData.getString(UploadWorker.KEY_JOB)
-    val (label, color) = when (w.state) {
-        WorkInfo.State.ENQUEUED -> (if (w.runAttemptCount > 0) "Mahina signal, uulitin..." else "Nakapila") to Muted
-        WorkInfo.State.RUNNING -> "Ina-upload ${(progress * 100).toInt()}%" to Cyan
-        WorkInfo.State.SUCCEEDED -> "Na-upload ✓ ine-edit na" to Green
-        WorkInfo.State.FAILED -> "Hindi na-upload: ${w.outputData.getString(UploadWorker.KEY_ERROR) ?: ""}" to Red
-        WorkInfo.State.CANCELLED -> "Kinansela" to Muted
-        WorkInfo.State.BLOCKED -> "Nakapila" to Muted
+    val isMontage = MontageWorker.TAG in w.tags
+    val partOfMontage = !isMontage && w.tags.any { it.startsWith("group:") }
+    val failed = w.outputData.getString(UploadWorker.KEY_ERROR) ?: if (isMontage) "may file na hindi na-upload" else ""
+    val (label, color) = when {
+        partOfMontage && w.state == WorkInfo.State.SUCCEEDED -> "Na-upload ✓ hinihintay ang iba" to Green
+        isMontage && w.state == WorkInfo.State.BLOCKED -> "Hinihintay ma-upload lahat" to Muted
+        isMontage && w.state == WorkInfo.State.RUNNING -> "Pinagsasama..." to Cyan
+        isMontage && w.state == WorkInfo.State.SUCCEEDED -> "Pinagsasama na sa isang video ✓" to Green
+        w.state == WorkInfo.State.ENQUEUED -> (if (w.runAttemptCount > 0) "Mahina signal, uulitin..." else "Nakapila") to Muted
+        w.state == WorkInfo.State.RUNNING -> "Ina-upload ${(progress * 100).toInt()}%" to Cyan
+        w.state == WorkInfo.State.SUCCEEDED -> "Na-upload ✓ ine-edit na" to Green
+        w.state == WorkInfo.State.FAILED -> "Hindi na-upload: $failed" to Red
+        w.state == WorkInfo.State.CANCELLED -> "Kinansela" to Muted
+        else -> "Nakapila" to Muted
     }
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel).padding(10.dp),
@@ -217,6 +253,15 @@ private fun UploadRow(w: WorkInfo, onOpenJob: (String) -> Unit) {
         }
         when {
             jobId != null -> TextButton(onClick = { onOpenJob(jobId) }) { Text("Tingnan", color = Cyan) }
+            isMontage && (w.state == WorkInfo.State.FAILED || w.state == WorkInfo.State.CANCELLED) -> TextButton(onClick = {
+                val group = w.tags.firstOrNull { it.startsWith("group:") }?.removePrefix("group:")
+                val uris = w.tags.firstOrNull { it.startsWith("uris:") }?.removePrefix("uris:")?.let { org.json.JSONArray(it) }
+                val opts = w.tags.firstOrNull { it.startsWith("opts:") }?.removePrefix("opts:") ?: "{}"
+                if (group != null && uris != null) {
+                    MontageWorker.enqueue(ctx, (0 until uris.length()).map { Uri.parse(uris.getString(it)) }, JSONObject(opts), group)
+                }
+            }) { Text("Ulitin", color = Cyan) }
+            partOfMontage && w.state.isFinished -> {}
             w.state == WorkInfo.State.FAILED && uri != null -> TextButton(onClick = {
                 val opts = w.tags.firstOrNull { it.startsWith("opts:") }?.removePrefix("opts:") ?: "{}"
                 UploadWorker.enqueue(ctx, Uri.parse(uri), JSONObject(opts))

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getJSON } from "../api";
 import type { Options } from "../types";
-import { addUploads, clearFinished, removeUpload, retryUpload, useUploads, type UploadItem } from "../uploader";
+import { addMontage, addUploads, clearFinished, removeUpload, retryUpload, useUploads, type UploadItem } from "../uploader";
 
 const isImage = (f: File) => f.type.startsWith("image/") || /\.(jpe?g|png|heic|webp)$/i.test(f.name);
 const mb = (n: number) => (n / 1e6).toFixed(n > 1e8 ? 0 : 1) + " MB";
@@ -19,9 +19,11 @@ export function UploadPage() {
   const [opts, setOpts] = useState<Omit<Options, "aspect"> & { videoAspect: Options["aspect"]; photoAspect: Options["aspect"] }>({
     videoAspect: "9:16", photoAspect: "4:5", fit: "blur", removeSilence: true, captions: true, music: "",
   });
+  const [combine, setCombine] = useState(false);
   const uploads = useUploads();
+  const together = combine && picked.length >= 2;
   const hasVideo = picked.some((f) => !isImage(f));
-  const hasPhoto = picked.some(isImage);
+  const hasPhoto = picked.some(isImage) && !together;
 
   useEffect(() => {
     getJSON<string[]>("/api/music").then(setTracks).catch(() => {});
@@ -36,7 +38,8 @@ export function UploadPage() {
 
   function submit() {
     const { videoAspect, photoAspect, ...rest } = opts;
-    addUploads(picked, (f) => ({ ...rest, aspect: isImage(f) ? photoAspect : videoAspect }));
+    if (together) addMontage(picked, { ...rest, aspect: videoAspect, removeSilence: false, captions: false });
+    else addUploads(picked, (f) => ({ ...rest, aspect: isImage(f) ? photoAspect : videoAspect }));
     setPicked([]);
   }
 
@@ -78,11 +81,25 @@ export function UploadPage() {
         </section>
       )}
 
+      {picked.length >= 2 && (
+        <section className="card combine">
+          <div className="seg">
+            <button className={!together ? "on" : ""} onClick={() => setCombine(false)}>Isa-isang i-edit</button>
+            <button className={together ? "on" : ""} onClick={() => setCombine(true)}>🎞️ Pagsamahin sa isang video</button>
+          </div>
+          <small className="muted">
+            {together
+              ? `Gagawing isang video ang ${picked.length} files, sunod-sunod ayon sa pagkakapili. Ang photos ay 3 segundo bawat isa na may slow zoom, may fade sa pagitan.`
+              : `Bawat file ay may sariling edit.`}
+          </small>
+        </section>
+      )}
+
       {picked.length > 0 && (
         <section className="card">
-          {hasVideo && (
+          {(hasVideo || together) && (
             <>
-              <h3>Video size</h3>
+              <h3>{together ? "Size ng video" : "Video size"}</h3>
               {sizeSeg("videoAspect")}
             </>
           )}
@@ -96,7 +113,7 @@ export function UploadPage() {
             <button className={opts.fit === "blur" ? "on" : ""} onClick={() => set("fit", "blur")}>Blur background</button>
             <button className={opts.fit === "crop" ? "on" : ""} onClick={() => set("fit", "crop")}>Crop to fill</button>
           </div>
-          {hasVideo && (
+          {hasVideo && !together && (
             <>
               <label className="toggle">
                 <span>✂️ Tanggalin ang dead air</span>
@@ -106,6 +123,10 @@ export function UploadPage() {
                 <span>💬 Lagyan ng subtitles</span>
                 <input type="checkbox" checked={opts.captions} onChange={(e) => set("captions", e.target.checked)} />
               </label>
+            </>
+          )}
+          {(hasVideo || together) && (
+            <>
               <label className="toggle">
                 <span>🎵 Background music</span>
                 <select value={opts.music} onChange={(e) => set("music", e.target.value)}>
@@ -122,7 +143,7 @@ export function UploadPage() {
 
       {picked.length > 0 && (
         <button className="primary" onClick={submit}>
-          Ipa-edit sa mga agents ({picked.length})
+          {together ? `Gawing isang video (${picked.length})` : `Ipa-edit sa mga agents (${picked.length})`}
         </button>
       )}
 
@@ -134,6 +155,7 @@ export function UploadPage() {
 const LABEL: Record<UploadItem["status"], string> = {
   waiting: "Nakapila",
   uploading: "Ina-upload",
+  held: "Na-upload, hinihintay ang iba",
   processing: "Na-upload ✓",
   error: "Hindi na-upload",
 };
@@ -150,7 +172,7 @@ function UploadList({ items }: { items: UploadItem[] }) {
         <div key={i.key} className={`upload-row ${i.status}`}>
           <div className="upload-thumb"><Thumb file={i.file} /></div>
           <div className="upload-info">
-            <strong>{i.file.name}</strong>
+            <strong>{i.group && "🎞️ "}{i.file.name}</strong>
             <small>
               {LABEL[i.status]}
               {i.status === "uploading" && ` ${Math.round(i.progress * 100)}% · ${mb(i.file.size)}`}
