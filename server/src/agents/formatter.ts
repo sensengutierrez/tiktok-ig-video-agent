@@ -2,13 +2,17 @@ import path from "node:path";
 import { ENCODE, ffmpeg, frameSize, probe } from "../ffmpeg.js";
 import type { Agent, AgentResult } from "../types.js";
 
+/** A quarter of a size, rounded to an even number (video sizes must be even). */
+const q = (n: number) => Math.round(n / 8) * 2;
+
 export function formatFilter(w: number, h: number, fit: "blur" | "crop"): string {
   if (fit === "crop") {
     return `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1`;
   }
   return [
     `[0:v]split[a][b]`,
-    `[a]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},boxblur=20:5[bg]`,
+    // Blur a quarter-size copy and scale it back up: looks the same, a fraction of the work and memory.
+    `[a]scale=${q(w)}:${q(h)}:force_original_aspect_ratio=increase,crop=${q(w)}:${q(h)},boxblur=6:2,scale=${w}:${h}[bg]`,
     `[b]scale=${w}:${h}:force_original_aspect_ratio=decrease[fg]`,
     `[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[v]`,
   ].join(";");

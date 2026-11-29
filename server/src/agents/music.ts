@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { config } from "../config.js";
-import { ENCODE, ffmpeg, probe } from "../ffmpeg.js";
+import { ffmpeg, probe } from "../ffmpeg.js";
 import type { Agent, AgentResult } from "../types.js";
 
 export async function listTracks(): Promise<string[]> {
@@ -34,7 +34,8 @@ export const music: Agent = {
     await ffmpeg([
       "-i", ctx.inputPath, "-stream_loop", "-1", "-i", musicPath,
       "-filter_complex", filter, "-map", "0:v", "-map", "[a]", "-t", info.duration.toFixed(3),
-      ...ENCODE, out,
+      // Only the sound changes, so copy the video as-is instead of encoding it again.
+      "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out,
     ]);
     return {
       status: "done",

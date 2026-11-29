@@ -3,7 +3,6 @@
  * - room tone + distant traffic
  * - keyboard clicks while agents type
  * - tennis ball hits, gym thumps, and a beat from the gym speakers
- * - "babble" voices: each agent speaks their bubble in a cute made-up voice with its own pitch
  */
 const STORE = "hq-sound";
 
@@ -50,6 +49,10 @@ class HQSound {
 
   toggle() {
     this.enabled = !this.enabled;
+    if (!this.enabled) {
+      window.AgentVoice?.stop();
+      if ("speechSynthesis" in window) speechSynthesis.cancel();
+    }
     try {
       localStorage.setItem(STORE, this.enabled ? "on" : "off");
     } catch {
@@ -251,42 +254,6 @@ class HQSound {
     return last === undefined ? 0 : Math.max(0, 1 - (now - last) / 0.18);
   }
 
-  /**
-   * Speak a line in "babble": one short voiced blip per syllable, with the agent's own pitch
-   * and a rising or falling ending for questions and exclamations.
-   */
-  babble(text: string, voice: number) {
-    const ctx = this.ok();
-    if (!ctx) return;
-    const syllables = text.toLowerCase().match(/[^aeiou\s]*[aeiou]+/g)?.slice(0, 16) ?? [];
-    const base = [235, 150, 290, 125, 265, 200][voice % 6];
-    const question = text.trim().endsWith("?");
-    let t = ctx.currentTime + 0.02;
-    syllables.forEach((syl, i) => {
-      const vowel = syl.match(/[aeiou]/)?.[0] ?? "a";
-      // Rough vowel colour: a bandpass at a typical first formant.
-      const formant = { a: 850, e: 600, i: 350, o: 500, u: 380 }[vowel as "a"] ?? 600;
-      const end = i === syllables.length - 1;
-      const pitch = base * (1 + (Math.random() - 0.5) * 0.18) * (end && question ? 1.3 : 1);
-      const dur = 0.07 + Math.min(0.05, syl.length * 0.012);
-      const o = ctx.createOscillator();
-      o.type = "square";
-      o.frequency.setValueAtTime(pitch, t);
-      o.frequency.linearRampToValueAtTime(pitch * (end ? (question ? 1.25 : 0.85) : 1.02), t + dur);
-      const bp = ctx.createBiquadFilter();
-      bp.type = "bandpass";
-      bp.frequency.value = formant * 1.6;
-      bp.Q.value = 1.4;
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(0.16, t + 0.012);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      o.connect(bp).connect(g).connect(this.master!);
-      o.start(t);
-      o.stop(t + dur + 0.02);
-      t += dur + 0.025 + (syl.includes(",") ? 0.12 : 0);
-    });
-  }
 }
 
 export const hqSound = new HQSound();

@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { AgentTask } from "../types";
-import { ACTIVITY_LABEL, CONVOS, CREW, lineFor, pick, placeCrew, type AgentId, type Placement } from "./crew";
+import { ACTIVITY_LABEL, CONVOS, CREW, langOf, lineFor, pick, placeCrew, type AgentId, type Placement } from "./crew";
 import { animate } from "./animate";
 import { buildCharacter, buildOffice, route, SLOTS, type CharacterRig } from "./office";
 import { buildOutside } from "./outside";
 import { hqSound } from "./sound";
+import { speak, stopSpeaking } from "./voice";
 
 type View = "3d" | "top";
 const ISO = new THREE.Vector3(16, 18, 18);
@@ -61,9 +62,11 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
   visibleRef.current = visible;
   const [view, setView] = useState<View>("3d");
   const [bubbles, setBubbles] = useState<Partial<Record<AgentId, { text: string; until: number }>>>({});
-  const say = (id: AgentId, text: string, ms = 2800) => {
+  const say = (id: AgentId, text: string, ms = 3600) => {
     setBubbles((b) => ({ ...b, [id]: { text, until: Date.now() + ms } }));
-    if (visibleRef.current && !document.hidden) hqSound.babble(text, CREW.findIndex((c) => c.id === id));
+    const i = CREW.findIndex((c) => c.id === id);
+    const c = CREW[i];
+    if (visibleRef.current && !document.hidden && hqSound.enabled) speak(text, c.lang, c.pitch, c.rate, i);
   };
   const soundOn = useSyncExternalStore(
     (l) => hqSound.subscribe(l),
@@ -71,6 +74,7 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
   );
   useEffect(() => {
     hqSound.setActive(visible);
+    if (!visible) stopSpeaking();
   }, [visible]);
 
   // ---- Three.js scene (built once) ----
@@ -350,14 +354,14 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
       if (Math.random() < 0.35) {
         const [a, b] = pick(CONVOS[busy ? "busy" : "idle"]);
         const listener = pick(ids.filter((i) => i !== speaker));
-        say(speaker, a);
-        timers.push(setTimeout(() => say(listener, b), 1600));
+        say(speaker, a[langOf(speaker)]);
+        timers.push(setTimeout(() => say(listener, b[langOf(listener)]), 2800));
       } else {
         say(speaker, lineFor(speaker, p[speaker].activity));
       }
     };
     tick();
-    const iv = setInterval(tick, 3400);
+    const iv = setInterval(tick, 5200);
     const sweep = setInterval(() => {
       const now = Date.now();
       setBubbles((b) => Object.fromEntries(Object.entries(b).filter(([, v]) => v && v.until > now)));

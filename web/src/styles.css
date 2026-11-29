@@ -211,3 +211,4 @@ ol.steps li { margin-bottom: 6px; }
 }
 .hq3d-tag:has(.hq3d-bubble) { z-index: 2; }
 .hq3d-views button.off { opacity: .7; }
+.hq3d-bubble { white-space: normal; width: max-content; max-width: 190px; text-align: center; line-height: 1.3; }

@@ -40,6 +40,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -54,6 +55,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.launch
 
 enum class Tab(val label: String) { HQ("HQ"), Upload("Upload"), Jobs("Reports"), Settings("Settings") }
@@ -157,7 +161,7 @@ private fun iconFor(t: Tab) = when (t) {
     Tab.Settings -> Icons.Filled.Settings
 }
 
-class HQWebState(val web: WebView) {
+class HQWebState(val web: WebView, val voice: VoiceBridge) {
     var loading by mutableStateOf(true)
 }
 
@@ -168,13 +172,15 @@ fun rememberHQWeb(server: String): HQWebState {
     val ctx = LocalContext.current
     return remember(server) {
         val web = WebView(ctx)
-        val state = HQWebState(web)
+        val voice = VoiceBridge(ctx)
+        val state = HQWebState(web, voice)
         web.apply {
             setBackgroundColor(android.graphics.Color.rgb(15, 15, 20))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             // Let the HQ play its sounds without waiting for a tap.
             settings.mediaPlaybackRequiresUserGesture = false
+            addJavascriptInterface(voice, "AgentVoice")
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     state.loading = false
@@ -189,7 +195,28 @@ fun rememberHQWeb(server: String): HQWebState {
 @Composable
 fun HQWeb(state: HQWebState, visible: Boolean) {
     val web = state.web
-    LaunchedEffect(visible) { if (visible) web.onResume() else web.onPause() }
+    LaunchedEffect(visible) {
+        if (visible) web.onResume() else {
+            web.onPause()
+            state.voice.stop()
+        }
+    }
+    // App in the background: pause the HQ and stop any voice.
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner, visible) {
+        val obs = LifecycleEventObserver { _, e ->
+            when (e) {
+                Lifecycle.Event.ON_STOP -> {
+                    web.onPause()
+                    state.voice.stop()
+                }
+                Lifecycle.Event.ON_START -> if (visible) web.onResume()
+                else -> {}
+            }
+        }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
     if (!visible) return
     Box(Modifier.fillMaxSize()) {
         AndroidView(
