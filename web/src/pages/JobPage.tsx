@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getJSON } from "../api";
 import type { AgentTask, Job } from "../types";
-import { HQ } from "../hq/HQ";
+import { HQ } from "../hq/LazyHQ";
 import { StatusPill } from "./StatusPill";
 
 const ICON: Record<string, string> = {
