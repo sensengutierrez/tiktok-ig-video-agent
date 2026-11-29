@@ -1,0 +1,198 @@
+package com.sensengutierrez.agenteditor
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.net.Uri
+import android.os.Build
+import android.view.ViewGroup
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.launch
+
+enum class Tab(val label: String) { HQ("HQ"), Upload("Upload"), Jobs("Reports"), Settings("Settings") }
+
+@Composable
+fun AppRoot(shared: MutableState<List<Uri>>, openJob: MutableState<String?>) {
+    val ctx = LocalContext.current
+    var tab by rememberSaveable { mutableStateOf(Tab.HQ) }
+    var server by remember { mutableStateOf(Prefs.server(ctx)) }
+    var update by remember { mutableStateOf<Updater.Info?>(null) }
+
+    // Ask once for notifications so upload progress shows in the status bar.
+    val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        update = Updater.check()
+    }
+    LaunchedEffect(shared.value) { if (shared.value.isNotEmpty()) tab = Tab.Upload }
+    LaunchedEffect(openJob.value) { if (openJob.value != null) tab = Tab.Jobs }
+
+    val job = openJob.value
+    BackHandler(enabled = job != null || tab != Tab.HQ) {
+        if (job != null) openJob.value = null else tab = Tab.HQ
+    }
+
+    Scaffold(
+        containerColor = Bg,
+        bottomBar = {
+            NavigationBar(containerColor = Panel) {
+                Tab.entries.forEach { t ->
+                    NavigationBarItem(
+                        selected = tab == t,
+                        onClick = {
+                            tab = t
+                            if (t != Tab.Jobs) openJob.value = null
+                        },
+                        icon = {
+                            Icon(
+                                when (t) {
+                                    Tab.HQ -> Icons.Filled.Home
+                                    Tab.Upload -> Icons.Filled.Add
+                                    Tab.Jobs -> Icons.Filled.List
+                                    Tab.Settings -> Icons.Filled.Settings
+                                },
+                                contentDescription = t.label,
+                            )
+                        },
+                        label = { Text(t.label) },
+                        colors = NavigationBarItemDefaults.colors(indicatorColor = Pink.copy(alpha = 0.25f)),
+                    )
+                }
+            }
+        },
+    ) { pad ->
+        Box(Modifier.padding(pad).fillMaxSize()) {
+            // The 3D HQ stays loaded so switching back to it is instant.
+            HQWeb(server = server, visible = tab == Tab.HQ)
+            when (tab) {
+                Tab.HQ -> {}
+                Tab.Upload -> UploadScreen(
+                    server = server,
+                    preselected = shared.value,
+                    onConsumed = { shared.value = emptyList() },
+                    onOpenJob = { openJob.value = it; tab = Tab.Jobs },
+                )
+                Tab.Jobs -> if (job != null) JobScreen(server, job, onBack = { openJob.value = null })
+                    else JobsScreen(server, onOpen = { openJob.value = it })
+                Tab.Settings -> SettingsScreen(
+                    server = server,
+                    onServerChange = { Prefs.setServer(ctx, it); server = Prefs.server(ctx) },
+                    onUpdateFound = { update = it },
+                )
+            }
+        }
+    }
+
+    update?.let { info -> UpdateDialog(info, onDismiss = { update = null }) }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun HQWeb(server: String, visible: Boolean) {
+    val ctx = LocalContext.current
+    var loading by remember { mutableStateOf(true) }
+    val web = remember(server) {
+        WebView(ctx).apply {
+            setBackgroundColor(android.graphics.Color.rgb(15, 15, 20))
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    loading = false
+                }
+            }
+            loadUrl("$server/?embed=1#/")
+        }
+    }
+    LaunchedEffect(visible) { if (visible) web.onResume() else web.onPause() }
+    if (!visible) return
+    Box(Modifier.fillMaxSize()) {
+        AndroidView(
+            factory = {
+                (web.parent as? ViewGroup)?.removeView(web)
+                web
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (loading) {
+            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(color = Pink)
+                Text("Ginigising ang server... (hanggang 1 minuto)", color = Muted, modifier = Modifier.padding(top = 12.dp))
+            }
+        }
+    }
+}
+
+@Composable
+fun UpdateDialog(info: Updater.Info, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var progress by remember { mutableStateOf<Float?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = { if (progress == null) onDismiss() },
+        title = { Text("May bagong update! (v${info.versionName})") },
+        text = {
+            Column {
+                Text(info.notes.ifBlank { "Mas bagong version ng Agent Editor." })
+                progress?.let {
+                    LinearProgressIndicator(progress = { it }, modifier = Modifier.padding(top = 12.dp), color = Pink)
+                    Text("Dina-download... ${(it * 100).toInt()}%", color = Muted)
+                }
+                error?.let { Text(it, color = Red) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = progress == null, onClick = {
+                progress = 0f
+                error = null
+                scope.launch {
+                    try {
+                        val apk = Updater.download(ctx, info) { p -> progress = p }
+                        if (!Updater.install(ctx, apk)) error = "I-allow ang \"Install unknown apps\" para sa Agent Editor, tapos pindutin ulit ang Update."
+                    } catch (e: Exception) {
+                        error = e.message ?: "Hindi na-download"
+                    }
+                    progress = null
+                }
+            }) { Text("Update na") }
+        },
+        dismissButton = { TextButton(enabled = progress == null, onClick = onDismiss) { Text("Mamaya") } },
+    )
+}

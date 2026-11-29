@@ -3,4 +3,7 @@ dist/
 data/
 .env
 *.log
-android-app/android/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
