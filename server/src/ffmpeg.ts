@@ -18,8 +18,16 @@ export function run(bin: string, args: string[]): Promise<RunResult> {
   });
 }
 
+/**
+ * Render's free plan has 512 MB of RAM. ffmpeg's defaults use one thread per CPU core for
+ * decoding, filtering and encoding, each with its own frame buffers, which is what blew the limit.
+ * With 2 decoder threads, 1 filter thread and a lean encoder, a 4K phone video stays under ~250 MB.
+ */
+export const LOW_MEMORY = ["-filter_threads", "1", "-filter_complex_threads", "1"];
+
 export async function ffmpeg(args: string[]): Promise<RunResult> {
-  const r = await run("ffmpeg", ["-hide_banner", "-y", ...args]);
+  const withThreads = args.flatMap((a) => (a === "-i" ? ["-threads", "2", a] : [a]));
+  const r = await run("ffmpeg", ["-hide_banner", "-y", ...LOW_MEMORY, ...withThreads]);
   if (r.code !== 0) {
     const tail = r.stderr.trim().split("\n").slice(-6).join("\n");
     throw new Error(`ffmpeg failed (${r.code}):\n${tail}`);
@@ -55,6 +63,8 @@ export async function probe(file: string): Promise<ProbeInfo> {
 /** Standard H.264/AAC output flags that play everywhere (TikTok, IG, phones). */
 export const ENCODE = [
   "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+  // No lookahead/B-frames and 2 threads: encoder memory drops from ~260 MB to ~100 MB at 1080x1920.
+  "-tune", "zerolatency", "-threads", "2",
   "-pix_fmt", "yuv420p", "-movflags", "+faststart",
   "-c:a", "aac", "-b:a", "160k",
 ];

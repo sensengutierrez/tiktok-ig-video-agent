@@ -54,6 +54,105 @@ function buildCar(color: string): THREE.Group {
   return car;
 }
 
+interface Lot {
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+}
+
+const HOUSE_WALLS = ["#f4e9d8", "#e8d5b5", "#d9e8f2", "#f2d7d0", "#e3efd9", "#f6efc8"];
+const ROOFS = ["#b5523b", "#8a4b3a", "#4f6d8f", "#a8443c", "#5d7a4f", "#7a5a8f"];
+
+/** A small house: walls, a hip roof, door and windows. `face` = rotation so the door faces the road. */
+function house(root: THREE.Group, x: number, z: number, y: number, face: number, i: number): Lot {
+  const g = new THREE.Group();
+  const w = 3.6 + (i % 3) * 0.5;
+  const d = 3.4;
+  const h = 2.1 + (i % 2) * 0.9; // some have two floors
+  const walls = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(HOUSE_WALLS[i % HOUSE_WALLS.length]));
+  walls.position.y = h / 2;
+  walls.castShadow = walls.receiveShadow = true;
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(Math.max(w, d) * 0.78, 1.3, 4), mat(ROOFS[i % ROOFS.length]));
+  roof.rotation.y = Math.PI / 4;
+  roof.scale.set(w / Math.max(w, d), 1, d / Math.max(w, d));
+  roof.position.y = h + 0.65;
+  roof.castShadow = true;
+  const door = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.2, 0.06), mat("#6b4a32"));
+  door.position.set(-w / 4, 0.6, d / 2 + 0.02);
+  g.add(walls, roof, door);
+  const glass = mat("#9fd3ff", { emissive: new THREE.Color("#2a4a66"), emissiveIntensity: 0.3 });
+  for (let floor = 0; floor < (h > 2.5 ? 2 : 1); floor++) {
+    const win = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.6, 0.06), glass);
+    win.position.set(w / 4, 1.2 + floor * 1.3, d / 2 + 0.02);
+    g.add(win);
+    if (floor === 1) {
+      const win2 = win.clone();
+      win2.position.x = -w / 4;
+      g.add(win2);
+    }
+  }
+  // Little front yard fence
+  const fence = new THREE.Mesh(new THREE.BoxGeometry(w + 1, 0.35, 0.08), mat("#ffffff"));
+  fence.position.set(0, 0.18, d / 2 + 1.1);
+  g.add(fence);
+  g.position.set(x, y, z);
+  g.rotation.y = face;
+  root.add(g);
+  const turned = Math.abs(Math.sin(face)) > 0.5;
+  return { x, z, w: (turned ? d : w) + 1, d: (turned ? w : d) + 2.4 };
+}
+
+/** Apartment block with rows of windows (one canvas texture shared by all). */
+let windowTex: THREE.CanvasTexture | null = null;
+function apartment(root: THREE.Group, x: number, z: number, y: number, floors: number, color: string): Lot {
+  if (!windowTex) {
+    const c = document.createElement("canvas");
+    c.width = 64;
+    c.height = 64;
+    const g = c.getContext("2d")!;
+    g.fillStyle = "#ffffff";
+    g.fillRect(0, 0, 64, 64);
+    g.fillStyle = "#7fb2d9";
+    g.fillRect(10, 14, 18, 26);
+    g.fillRect(36, 14, 18, 26);
+    windowTex = new THREE.CanvasTexture(c);
+    windowTex.colorSpace = THREE.SRGBColorSpace;
+    windowTex.wrapS = windowTex.wrapT = THREE.RepeatWrapping;
+  }
+  const w = 5;
+  const d = 4.2;
+  const h = floors * 1.4;
+  const tex = windowTex.clone();
+  tex.repeat.set(3, floors);
+  tex.needsUpdate = true;
+  const m = new THREE.MeshStandardMaterial({ color, map: tex, roughness: 0.85 });
+  const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+  b.position.set(x, y + h / 2, z);
+  b.castShadow = b.receiveShadow = true;
+  const top = new THREE.Mesh(new THREE.BoxGeometry(w + 0.3, 0.25, d + 0.3), mat("#7d7f88"));
+  top.position.set(x, y + h + 0.12, z);
+  root.add(b, top);
+  return { x, z, w: w + 1.5, d: d + 1.5 };
+}
+
+function buildNeighbourhood(root: THREE.Group, y: number): Lot[] {
+  const lots: Lot[] = [];
+  let i = 0;
+  // Across the front highway, doors facing the road (toward -z).
+  for (const x of [-30, -24, -18, -12, -6, 0, 6, 11]) lots.push(house(root, x, ROAD_Z + 6.2, y, Math.PI, i++));
+  // Across the side highway, doors facing the road (toward -x).
+  for (const z of [-22, -16, -10, -4, 2, 7]) lots.push(house(root, ROAD_X + 6.2, z, y, -Math.PI / 2, i++));
+  // Beside the office on the left, facing it.
+  for (const z of [-6, 1, 8]) lots.push(house(root, -20, z, y, Math.PI / 2, i++));
+  // Apartment blocks behind and in the far corner.
+  lots.push(apartment(root, -6, -17, y, 6, "#d8d2c4"));
+  lots.push(apartment(root, 4, -17.5, y, 4, "#c9d6e2"));
+  lots.push(apartment(root, -17, -16, y, 5, "#e2cfc4"));
+  lots.push(apartment(root, ROAD_X + 7, ROAD_Z + 7, y, 7, "#cfd8cf"));
+  return lots;
+}
+
 export function buildOutside(): Outside {
   const root = new THREE.Group();
   const groundY = -0.6;
@@ -104,7 +203,10 @@ export function buildOutside(): Outside {
   dashes.count = n;
   root.add(dashes);
 
-  // Trees: everywhere outside the building, away from the roads.
+  // Neighbours: houses and a few apartment blocks facing the highway.
+  const lots = buildNeighbourhood(root, groundY);
+
+  // Trees: everywhere outside the building, away from the roads and houses.
   const rand = rng(7);
   const spots: [number, number, number][] = [];
   const nearRoad = (x: number, z: number) => Math.abs(z - ROAD_Z) < ROAD_W / 2 + 1 || Math.abs(x - ROAD_X) < ROAD_W / 2 + 1;
@@ -113,6 +215,7 @@ export function buildOutside(): Outside {
     const x = (rand() - 0.5) * 70;
     const z = (rand() - 0.5) * 60;
     if (onPlot(x, z) || nearRoad(x, z)) continue;
+    if (lots.some((l) => Math.abs(x - l.x) < l.w / 2 + 1.2 && Math.abs(z - l.z) < l.d / 2 + 1.2)) continue;
     if (spots.some(([a, b]) => (a - x) ** 2 + (b - z) ** 2 < 4)) continue;
     spots.push([x, z, 0.8 + rand() * 0.6]);
   }

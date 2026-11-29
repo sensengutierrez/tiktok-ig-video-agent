@@ -2,6 +2,8 @@ import type { TaskStatus } from "../types";
 
 export type AgentId = "cutter" | "formatter" | "captioner" | "music" | "photo" | "reporter";
 
+export type Lang = "tl" | "en";
+
 export interface CrewMember {
   id: AgentId;
   name: string;
@@ -9,16 +11,21 @@ export interface CrewMember {
   color: string;
   prop: string;
   station: string;
+  /** The language this agent speaks. */
+  lang: Lang;
+  /** Voice pitch and speed, so each one sounds different. */
+  pitch: number;
+  rate: number;
 }
 
 /** Desk index = position in this list. */
 export const CREW: CrewMember[] = [
-  { id: "cutter", name: "Kat", role: "Cutter", color: "#ff4d6d", prop: "✂️", station: "Cut Desk" },
-  { id: "formatter", name: "Frame", role: "Formatter", color: "#ffb020", prop: "📐", station: "Frame Lab" },
-  { id: "captioner", name: "Subi", role: "Captioner", color: "#4dabf7", prop: "💬", station: "Caption Booth" },
-  { id: "music", name: "Beat", role: "Music/SFX", color: "#9775fa", prop: "🎧", station: "Sound Room" },
-  { id: "photo", name: "Pixie", role: "Photo Enhancer", color: "#38d9a9", prop: "📷", station: "Photo Studio" },
-  { id: "reporter", name: "Repa", role: "Reporter", color: "#f783ac", prop: "📝", station: "Report Desk" },
+  { id: "cutter", name: "Kat", role: "Cutter", color: "#ff4d6d", prop: "✂️", station: "Cut Desk", lang: "tl", pitch: 1.15, rate: 1.0 },
+  { id: "formatter", name: "Frame", role: "Formatter", color: "#ffb020", prop: "📐", station: "Frame Lab", lang: "en", pitch: 0.9, rate: 1.0 },
+  { id: "captioner", name: "Subi", role: "Captioner", color: "#4dabf7", prop: "💬", station: "Caption Booth", lang: "tl", pitch: 1.3, rate: 1.05 },
+  { id: "music", name: "Beat", role: "Music/SFX", color: "#9775fa", prop: "🎧", station: "Sound Room", lang: "en", pitch: 0.8, rate: 0.95 },
+  { id: "photo", name: "Pixie", role: "Photo Enhancer", color: "#38d9a9", prop: "📷", station: "Photo Studio", lang: "tl", pitch: 1.05, rate: 1.0 },
+  { id: "reporter", name: "Repa", role: "Reporter", color: "#f783ac", prop: "📝", station: "Report Desk", lang: "en", pitch: 1.2, rate: 1.0 },
 ];
 
 export type Activity = "working" | "waiting" | "done" | "tennis" | "workout" | "coffee";
@@ -73,39 +80,61 @@ export function placeCrew(tasks: Partial<Record<AgentId, TaskStatus>>, jobActive
 
 const pick = <T,>(arr: T[]) => arr[Math.floor(Math.random() * arr.length)];
 
+// What they say, written the way people normally talk: plain Tagalog or plain English, no slang.
+// Each agent speaks their own language (see CREW[].lang).
+
 const WORK_LINES: Record<AgentId, string[]> = {
-  cutter: ["Tanggal ang 'uhm' dito", "Ang haba ng pause!", "Cut! Cut! Cut!"],
-  formatter: ["9:16 tayo, boss!", "Blur background, ganda!", "Sakto sa phone 'to"],
-  captioner: ["Ano daw sinabi niya?", "Tina-type ko na subs", "Laki ng font, kita agad"],
-  music: ["Lagyan natin ng beat 🎵", "Hinaan ko pag may boses", "Vibes check..."],
-  photo: ["Konting saturation pa", "Ayan, ang linaw na!", "Crop natin sa 4:5"],
-  reporter: ["Gagawa ako ng caption", "#fyp syempre", "Sinusulat ko report"],
+  cutter: ["Tinatanggal ko na ang mahahabang pause.", "May tahimik na bahagi dito, puputulin ko.", "Mas mabilis na ang takbo ng video."],
+  formatter: ["Resizing this to nine by sixteen.", "Adding a soft blurred background.", "This will fit a phone screen nicely."],
+  captioner: ["Isinusulat ko na ang subtitles.", "Pinapakinggan ko ang sinasabi niya.", "Malalaki ang letra para madaling basahin."],
+  music: ["Adding some background music.", "I'll lower the music when someone talks.", "Checking that the volume sounds right."],
+  photo: ["Inaayos ko ang kulay at liwanag.", "Ayan, mas malinaw na ang larawan.", "I-crop ko ito para sa Instagram."],
+  reporter: ["Writing the caption for this post.", "Picking the best hashtags.", "Putting the report together."],
 };
 
-const LINES: Record<Exclude<Activity, "working">, string[]> = {
-  waiting: ["Next na ba ako?", "Ready na ako dito!", "Pasa mo na sakin!", "Hintay lang sa file"],
-  done: ["Tapos na part ko ✓", "Kape muna tayo ☕", "Nice job, team!", "Ganda ng kuha ni boss"],
-  tennis: ["Out yun!", "Game point!", "Lakas ng serve mo!", "Rematch tayo!"],
-  workout: ["Isa pa! 💪", "Leg day ngayon", "10 reps pa", "Pawis na pawis na"],
-  coffee: ["Wala pang upload si boss", "Kape kape muna ☕", "Chill muna tayo"],
+const LINES: Record<Exclude<Activity, "working">, Record<Lang, string[]>> = {
+  waiting: {
+    tl: ["Ako na ba ang susunod?", "Handa na ako dito.", "Hinihintay ko pa ang file.", "Ipasa mo na lang sa akin pagkatapos."],
+    en: ["Am I up next?", "Ready when you are.", "Still waiting for the file.", "Send it over when you're done."],
+  },
+  done: {
+    tl: ["Tapos na ang bahagi ko.", "Magkape muna tayo.", "Ang ganda ng kinalabasan."],
+    en: ["My part is done.", "Time for a coffee.", "That turned out really well."],
+  },
+  tennis: {
+    tl: ["Ang lakas ng serve mo!", "Labas ang bola.", "Isa pang laro?", "Game point na."],
+    en: ["Nice serve!", "That one was out.", "One more game?", "Game point."],
+  },
+  workout: {
+    tl: ["Isa pa, kaya mo yan.", "Sampung ulit pa.", "Sabayan natin ang nasa TV.", "Pinagpapawisan na ako."],
+    en: ["One more rep.", "Ten more to go.", "Let's follow the video.", "I'm really sweating now."],
+  },
+  coffee: {
+    tl: ["Wala pang bagong upload.", "Magpahinga muna tayo sandali.", "Masarap ang kape ngayon."],
+    en: ["No new uploads yet.", "Let's take a short break.", "This coffee is good."],
+  },
 };
+
+export const langOf = (id: AgentId): Lang => CREW.find((c) => c.id === id)?.lang ?? "en";
 
 export function lineFor(id: AgentId, activity: Activity): string {
-  return activity === "working" ? pick(WORK_LINES[id]) : pick(LINES[activity]);
+  return activity === "working" ? pick(WORK_LINES[id]) : pick(LINES[activity][langOf(id)]);
 }
 
-/** Two-line exchanges between crew members in the same mood. */
-export const CONVOS: Record<"busy" | "idle", [string, string][]> = {
+type Said = Record<Lang, string>;
+
+/** Two-line exchanges. Each person answers in their own language. */
+export const CONVOS: Record<"busy" | "idle", [Said, Said][]> = {
   busy: [
-    ["Pasa mo sakin pag tapos ka", "Sige, malapit na!"],
-    ["Ganda ng video ni boss ah", "Viral 'to for sure!"],
-    ["May dead air pa ba?", "Wala na, malinis na!"],
+    [{ tl: "Ipasa mo sa akin pagkatapos mo.", en: "Pass it to me when you're done." }, { tl: "Sige, malapit na ako.", en: "Sure, almost done." }],
+    [{ tl: "Maganda ang video ngayon.", en: "This video looks great." }, { tl: "Oo, siguradong magugustuhan ito.", en: "Yes, people will love it." }],
+    [{ tl: "May tahimik pa bang bahagi?", en: "Any silent parts left?" }, { tl: "Wala na, malinis na.", en: "None, it's all clean now." }],
   ],
   idle: [
-    ["Uy, may bagong upload?", "Wala pa, laro muna tayo!"],
-    ["Ganda ng output kanina", "Teamwork yan!"],
-    ["Sino taya sa kape?", "Ikaw, natalo ka sa tennis!"],
-    ["Workout ka rin mamaya?", "Oo, pagkatapos nito!"],
+    [{ tl: "May bagong upload na ba?", en: "Any new uploads?" }, { tl: "Wala pa, maglaro muna tayo.", en: "Not yet, let's play for now." }],
+    [{ tl: "Maganda ang ginawa natin kanina.", en: "We did good work earlier." }, { tl: "Dahil sa pagtutulungan natin.", en: "That's what teamwork does." }],
+    [{ tl: "Sino ang manlilibre ng kape?", en: "Who's buying coffee?" }, { tl: "Ikaw, natalo ka sa tennis.", en: "You are. You lost at tennis." }],
+    [{ tl: "Mag-eehersisyo ka rin ba mamaya?", en: "Are you working out later?" }, { tl: "Oo, pagkatapos nito.", en: "Yes, right after this." }],
   ],
 };
 
