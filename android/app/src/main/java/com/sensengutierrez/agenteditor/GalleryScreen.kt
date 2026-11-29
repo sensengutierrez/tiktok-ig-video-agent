@@ -45,7 +45,11 @@ import org.json.JSONObject
 
 /** Files this app saved to the phone, so the Gallery can show where each one went. */
 object Saved {
-    data class Item(val jobId: String, val name: String, val photo: Boolean, val downloadId: Long, val thumb: String?, val at: Long) {
+    data class Item(
+        val jobId: String, val name: String, val photo: Boolean, val downloadId: Long, val thumb: String?, val at: Long,
+        /** Gallery address of the file (Android 10+). */
+        val uri: String? = null,
+    ) {
         /** Folder as the phone's Files app shows it. */
         val folder get() = (if (photo) Environment.DIRECTORY_PICTURES else Environment.DIRECTORY_MOVIES) + "/AgentEditor"
     }
@@ -55,7 +59,7 @@ object Saved {
     fun add(ctx: Context, item: Item) {
         val a = JSONArray(prefs(ctx).getString("items", "[]"))
         val o = JSONObject().put("jobId", item.jobId).put("name", item.name).put("photo", item.photo)
-            .put("downloadId", item.downloadId).put("thumb", item.thumb ?: "").put("at", item.at)
+            .put("downloadId", item.downloadId).put("thumb", item.thumb ?: "").put("at", item.at).put("uri", item.uri ?: "")
         val out = JSONArray().put(o)
         for (i in 0 until a.length()) if (a.getJSONObject(i).optString("name") != item.name) out.put(a.getJSONObject(i))
         prefs(ctx).edit().putString("items", out.toString()).apply()
@@ -66,7 +70,7 @@ object Saved {
         return (0 until a.length()).map { a.getJSONObject(it) }.map {
             Item(
                 it.optString("jobId"), it.optString("name"), it.optBoolean("photo"), it.optLong("downloadId"),
-                it.optString("thumb").ifEmpty { null }, it.optLong("at"),
+                it.optString("thumb").ifEmpty { null }, it.optLong("at"), it.optString("uri").ifEmpty { null },
             )
         }
     }
@@ -74,7 +78,8 @@ object Saved {
     /** Open a saved file in the phone's player or photo viewer. */
     fun open(ctx: Context, item: Item) {
         val dm = ctx.getSystemService(DownloadManager::class.java)
-        val uri = try { dm.getUriForDownloadedFile(item.downloadId) } catch (_: Exception) { null }
+        val uri = item.uri?.let { android.net.Uri.parse(it) }
+            ?: try { dm.getUriForDownloadedFile(item.downloadId) } catch (_: Exception) { null }
         if (uri == null) {
             Toast.makeText(ctx, "Hindi na mahanap. Baka binura o hindi pa tapos mag-save.", Toast.LENGTH_LONG).show()
             return

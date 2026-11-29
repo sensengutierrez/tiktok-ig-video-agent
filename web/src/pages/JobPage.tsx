@@ -57,7 +57,9 @@ export function JobPage({ id }: { id: string }) {
 
 function Result({ job }: { job: Job }) {
   const url = job.finalOutput!;
-  const name = `edited-${job.originalName.replace(/\.\w+$/, "")}.${job.kind !== "photo" ? "mp4" : "jpg"}`;
+  // Phones refuse file names with characters like : / * ? in them.
+  const base = job.originalName.replace(/\.\w+$/, "").replace(/[^\p{L}\p{N} ._,()-]+/gu, " ").replace(/\s+/g, " ").trim();
+  const name = `${base || "edit"}-edited.${job.kind !== "photo" ? "mp4" : "jpg"}`;
   const [copied, setCopied] = useState(false);
 
   // Inside the Android app, downloads and the share sheet don't work in the WebView,

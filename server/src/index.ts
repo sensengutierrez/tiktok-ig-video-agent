@@ -229,7 +229,7 @@ app.post("/api/montage", (req, res) => {
     id,
     kind: "montage",
     options: o.options,
-    originalName: `Montage: ${videos} video, ${inputs.length - videos} photo`,
+    originalName: `Montage (${videos} video, ${inputs.length - videos} photo)`,
     createdAt: new Date().toISOString(),
     status: "queued",
     input: inputs[0].path,
