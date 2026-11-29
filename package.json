@@ -1,0 +1,14 @@
+{
+  "name": "tiktok-ig-video-agent",
+  "private": true,
+  "version": "0.1.0",
+  "description": "AI multi-agent video editor for TikTok & Instagram Reels, with a dedicated agent per task and a per-agent report dashboard.",
+  "workspaces": ["server", "web"],
+  "scripts": {
+    "dev": "npm run dev --workspace server & npm run dev --workspace web",
+    "build": "npm run build --workspace web && npm run build --workspace server",
+    "start": "npm run start --workspace server",
+    "test": "npm run test --workspace server",
+    "typecheck": "npm run typecheck --workspace server && npm run typecheck --workspace web"
+  }
+}

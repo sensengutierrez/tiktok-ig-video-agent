@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tiva-"));
+process.env.DATA_DIR = tmp;
+process.env.MUSIC_DIR = path.join(tmp, "music");
+fs.mkdirSync(process.env.MUSIC_DIR);
+process.env.NODE_ENV = "test";
+delete process.env.ANTHROPIC_API_KEY;
+
+const { parseSilences, keepSegments } = await import("./agents/cutter.js");
+const { srtToText } = await import("./agents/captioner.js");
+const { ffmpeg, probe } = await import("./ffmpeg.js");
+const { planTasks, runPipeline } = await import("./pipeline.js");
+const { jobDir } = await import("./store.js");
+
+test("parseSilences reads ffmpeg silencedetect output", () => {
+  const log = "[silencedetect] silence_start: 1.5\n[silencedetect] silence_end: 3.2 | silence_duration: 1.7\n[silencedetect] silence_start: 8\n";
+  assert.deepEqual(parseSilences(log, 10), [{ start: 1.5, end: 3.2 }, { start: 8, end: 10 }]);
+});
+
+test("keepSegments keeps speech with padding", () => {
+  const keep = keepSegments([{ start: 2, end: 4 }], 6, 0.1);
+  assert.deepEqual(keep.map((s) => [+s.start.toFixed(2), +s.end.toFixed(2)]), [[0, 2.1], [3.9, 6]]);
+});
+
+test("srtToText strips numbers and timings", () => {
+  const srt = "1\n00:00:00,000 --> 00:00:01,000\nHello po\n\n2\n00:00:01,000 --> 00:00:02,000\nmga ka-TikTok\n";
+  assert.equal(srtToText(srt), "Hello po mga ka-TikTok");
+});
+
+function makeJob(id: string, kind: "video" | "photo", input: string, music = "") {
+  const job = {
+    id, kind, originalName: path.basename(input), createdAt: new Date().toISOString(),
+    status: "queued" as const, input: path.relative(tmp, input), tasks: [] as never[],
+    options: { aspect: kind === "video" ? "9:16" : "4:5", fit: "blur", removeSilence: true, captions: true, music: "" },
+  };
+  job.options.music = music;
+  return { ...job, tasks: planTasks(job as never) } as never;
+}
+
+test("video pipeline cuts silence and outputs 1080x1920", async () => {
+  const dir = jobDir("vid1");
+  fs.mkdirSync(dir, { recursive: true });
+  const input = path.join(dir, "input.mp4");
+  // 2s tone, 3s silence, 2s tone on a landscape 640x360 clip
+  await ffmpeg(["-f", "lavfi", "-i", "sine=frequency=220:duration=3", path.join(tmp, "music", "chill.mp3")]);
+  await ffmpeg([
+    "-f", "lavfi", "-i", "testsrc=size=640x360:rate=30:duration=7",
+    "-f", "lavfi", "-i", "sine=frequency=440:duration=7",
+    "-filter_complex", "[1:a]volume='if(between(t,2,5),0,1)':eval=frame[a]",
+    "-map", "0:v", "-map", "[a]", "-c:v", "libx264", "-c:a", "aac", "-shortest", input,
+  ]);
+  const job = makeJob("vid1", "video", input, "chill.mp3") as any;
+  await runPipeline(job);
+  const byId = Object.fromEntries(job.tasks.map((t: any) => [t.agent, t]));
+  assert.equal(byId.cutter.status, "done", byId.cutter.error);
+  assert.equal(byId.formatter.status, "done", byId.formatter.error);
+  assert.equal(byId.captioner.status, "skipped");
+  assert.equal(byId.music.status, "done", byId.music.error);
+  assert.equal(byId.reporter.status, "done");
+  assert.equal(job.report.generatedBy, "rules");
+  const out = path.join(tmp, job.finalOutput.replace("/media/", ""));
+  const info = await probe(out);
+  assert.equal(info.width, 1080);
+  assert.equal(info.height, 1920);
+  assert.ok(info.duration < 6, `expected cut video, got ${info.duration}s`);
+});
+
+test("photo pipeline enhances and crops to 4:5", async () => {
+  const sharp = (await import("sharp")).default;
+  const dir = jobDir("pic1");
+  fs.mkdirSync(dir, { recursive: true });
+  const input = path.join(dir, "input.jpg");
+  await sharp({ create: { width: 1600, height: 900, channels: 3, background: "#7a5" } }).jpeg().toFile(input);
+  const job = makeJob("pic1", "photo", input) as any;
+  await runPipeline(job);
+  assert.deepEqual(job.tasks.map((t: any) => t.status), ["done", "done"]);
+  const meta = await sharp(path.join(tmp, job.finalOutput.replace("/media/", ""))).metadata();
+  assert.equal(meta.width, 1080);
+  assert.equal(meta.height, 1350);
+});
