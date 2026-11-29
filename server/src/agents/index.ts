@@ -13,4 +13,8 @@ import { reporter } from "./reporter.js";
  */
 export const AGENTS: Agent[] = [formatter, cutter, captioner, music, photo, reporter];
 
-export const agentsFor = (kind: MediaKind) => AGENTS.filter((a) => a.appliesTo.includes(kind));
+/** A montage enhances its photos first, then the Formatter joins everything into one video. */
+const MONTAGE_ORDER: Agent[] = [photo, formatter, music, reporter];
+
+export const agentsFor = (kind: MediaKind) =>
+  (kind === "montage" ? MONTAGE_ORDER : AGENTS).filter((a) => a.appliesTo.includes(kind));

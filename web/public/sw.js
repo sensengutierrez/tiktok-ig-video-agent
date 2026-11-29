@@ -2,7 +2,7 @@
 // - /assets/* files have a hash in their name, so they never change: serve them from cache first.
 // - Pages: try the network (so new deploys show up), fall back to cache after 3s or when offline.
 // - API calls and media always go to the network.
-const CACHE = "agent-editor-v6";
+const CACHE = "agent-editor-v7";
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(["/", "/manifest.webmanifest", "/icon.svg"])));
   self.skipWaiting();

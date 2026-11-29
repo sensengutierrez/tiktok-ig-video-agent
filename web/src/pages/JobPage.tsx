@@ -57,7 +57,7 @@ export function JobPage({ id }: { id: string }) {
 
 function Result({ job }: { job: Job }) {
   const url = job.finalOutput!;
-  const name = `edited-${job.originalName.replace(/\.\w+$/, "")}.${job.kind === "video" ? "mp4" : "jpg"}`;
+  const name = `edited-${job.originalName.replace(/\.\w+$/, "")}.${job.kind !== "photo" ? "mp4" : "jpg"}`;
   const [copied, setCopied] = useState(false);
 
   // Inside the Android app, downloads and the share sheet don't work in the WebView,
@@ -89,7 +89,7 @@ function Result({ job }: { job: Job }) {
 
   return (
     <section className="card result">
-      {job.kind === "video" ? <video src={url} controls playsInline /> : <img src={url} alt="edited" />}
+      {job.kind !== "photo" ? <video src={url} controls playsInline /> : <img src={url} alt="edited" />}
       <div className="row">
         {inApp ? (
           <button className="primary" onClick={saveInApp}>⬇ I-save</button>
@@ -135,7 +135,7 @@ function AgentCard({ t, kind }: { t: AgentTask; kind: Job["kind"] }) {
         <div className="agent-foot">
           {t.durationMs !== undefined && <small className="muted">{(t.durationMs / 1000).toFixed(1)}s</small>}
           {t.output && (
-            <a href={t.output} target="_blank" rel="noreferrer">Tingnan ang output ng {kind === "video" ? "video" : "photo"}</a>
+            <a href={t.output} target="_blank" rel="noreferrer">Tingnan ang output ng {kind !== "photo" ? "video" : "photo"}</a>
           )}
           {t.logs.length > 0 && <button className="link" onClick={() => setOpen(!open)}>{open ? "Itago logs" : "Logs"}</button>}
         </div>

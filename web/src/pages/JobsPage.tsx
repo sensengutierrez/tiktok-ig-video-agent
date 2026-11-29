@@ -21,7 +21,7 @@ export function JobsPage() {
         const done = j.tasks.filter((t) => t.status !== "queued" && t.status !== "running").length;
         return (
           <a key={j.id} className="card job-row" href={`#/job/${j.id}`}>
-            <span className="kind">{j.kind === "video" ? "🎬" : "🖼️"}</span>
+            <span className="kind">{j.kind === "video" ? "🎬" : j.kind === "montage" ? "🎞️" : "🖼️"}</span>
             <div>
               <strong>{j.originalName}</strong>
               <small>{new Date(j.createdAt).toLocaleString()} · {done}/{j.tasks.length} agents</small>

@@ -93,3 +93,32 @@ test("deploy button needs the admin key", async () => {
   const health = (await (await fetch(base + "/api/health")).json()) as { deploy: boolean };
   assert.equal(health.deploy, true);
 });
+
+test("montage: hold finished uploads, then join them into one job", async () => {
+  const small = await sharp({ create: { width: 400, height: 300, channels: 3, background: "#a48" } }).jpeg().toBuffer();
+  const ids: string[] = [];
+  for (let n = 0; n < 2; n++) {
+    const s = (await (await post("/api/uploads", { name: `m${n}.jpg`, type: "image/jpeg", size: small.length })).json()) as { id: string };
+    await fetch(`${base}/api/uploads/${s.id}/chunks/0`, { method: "PUT", body: small });
+    const held = await post(`/api/uploads/${s.id}/complete`, { hold: true });
+    assert.equal(held.status, 200);
+    assert.deepEqual(await held.json(), { id: s.id, held: true });
+    ids.push(s.id);
+  }
+  // Not held / unknown / too few are refused.
+  assert.equal((await post("/api/montage", { uploads: [ids[0]] })).status, 400);
+  assert.equal((await post("/api/montage", { uploads: [ids[0], "nope"] })).status, 409);
+  assert.equal((await post("/api/montage", { uploads: [ids[0], ids[0]] })).status, 400);
+
+  const r = await post("/api/montage", { uploads: ids, options: { aspect: "9:16" } });
+  assert.equal(r.status, 201);
+  const job = (await r.json()) as { id: string; kind: string; inputs: { kind: string }[] };
+  assert.equal(job.kind, "montage");
+  assert.deepEqual(job.inputs.map((i) => i.kind), ["photo", "photo"]);
+  // The uploads are used up.
+  assert.equal((await fetch(`${base}/api/uploads/${ids[0]}`)).status, 404);
+  await idle();
+  const final = (await (await fetch(`${base}/api/jobs/${job.id}`)).json()) as { status: string; finalOutput: string };
+  assert.equal(final.status, "done");
+  assert.match(final.finalOutput, /02-montage\.mp4$/);
+});

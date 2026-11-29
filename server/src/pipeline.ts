@@ -8,7 +8,13 @@ import type { AgentTask, Job } from "./types.js";
 export const mediaUrl = (abs: string) => "/media/" + path.relative(config.dataDir, abs).split(path.sep).join("/");
 
 export function planTasks(job: Job): AgentTask[] {
-  return agentsFor(job.kind).map((a) => ({ agent: a.id, title: a.title, task: a.task, status: "queued", logs: [] }));
+  return agentsFor(job.kind).map((a) => ({
+    agent: a.id,
+    title: a.title,
+    task: job.kind === "montage" && a.id === "formatter" ? "Pagsamahin ang videos at photos sa isang video" : a.task,
+    status: "queued",
+    logs: [],
+  }));
 }
 
 export async function runPipeline(job: Job): Promise<void> {

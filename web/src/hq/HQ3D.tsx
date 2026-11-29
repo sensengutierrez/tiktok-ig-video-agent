@@ -15,6 +15,8 @@ const ISO = new THREE.Vector3(16, 18, 18);
 const ISO_PORTRAIT = new THREE.Vector3(22, 22, 6);
 const isoFor = (el: HTMLElement) => (el.clientWidth / Math.max(1, el.clientHeight) < 0.8 ? ISO_PORTRAIT : ISO);
 const TOP = new THREE.Vector3(0, 30, 0.01);
+const MAX_ZOOM = 6;
+const FOLLOW_ZOOM = 3;
 
 interface Agent {
   rig: CharacterRig;
@@ -58,6 +60,10 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
   const tagRefs = useRef<Partial<Record<AgentId, HTMLDivElement | null>>>({});
   const viewRef = useRef<(v: View) => void>(() => {});
   const zoomRef = useRef<(f: number) => void>(() => {});
+  /** The agent the camera is following, if any. */
+  const followRef = useRef<AgentId | null>(null);
+  const followStartRef = useRef<(id: AgentId | null) => void>(() => {});
+  const [following, setFollowing] = useState<AgentId | null>(null);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
   const [view, setView] = useState<View>("3d");
@@ -92,9 +98,15 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.maxPolarAngle = Math.PI / 2.2;
-    // No wheel/pinch zoom: scrolling the page used to resize the office. Zoom is on the +/- buttons.
-    controls.enableZoom = false;
-    controls.enablePan = false;
+    // Pinch (or wheel) zooms toward your fingers, two fingers drag to move around.
+    // In the small embedded view the wheel stays off so scrolling the page doesn't zoom the office.
+    controls.enableZoom = full;
+    controls.zoomToCursor = true;
+    controls.minZoom = 1;
+    controls.maxZoom = MAX_ZOOM;
+    controls.enablePan = true;
+    controls.screenSpacePanning = true;
+    controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
     controls.target.set(0, 0, 0);
 
     scene.add(new THREE.HemisphereLight("#ffffff", "#5a5f80", 1.6));
@@ -167,13 +179,14 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
         minU = Math.min(minU, u);
         maxU = Math.max(maxU, u);
       }
-      const res = reserved();
+      // While following someone, keep the view centred so they stay in the middle when zooming.
+      const res = followRef.current ? { top: 0, right: 0, bottom: 0 } : reserved();
       const availW = Math.max(100, w - res.right);
       const availH = Math.max(100, h - res.top - res.bottom);
       const scale = Math.max((maxR - minR) / availW, (maxU - minU) / availH) * 1.03;
       // Center the office in the free area of the screen.
-      const left = (minR + maxR) / 2 - (availW / 2) * scale;
-      const top = (minU + maxU) / 2 + (res.top + availH / 2) * scale;
+      const left = followRef.current ? -(w / 2) * scale : (minR + maxR) / 2 - (availW / 2) * scale;
+      const top = followRef.current ? (h / 2) * scale : (minU + maxU) / 2 + (res.top + availH / 2) * scale;
       Object.assign(camera, { left, right: left + w * scale, top, bottom: top - h * scale });
       camera.updateProjectionMatrix();
     };
@@ -185,7 +198,11 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
     ro.observe(el);
     fit();
 
+    let zoomGoal: number | null = null;
     viewRef.current = (v: View) => {
+      followRef.current = null;
+      zoomGoal = null;
+      controls.zoomToCursor = true;
       camera.position.copy(v === "top" ? TOP : isoFor(el));
       camera.zoom = 1;
       controls.target.set(0, 0, 0);
@@ -193,9 +210,51 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
       fit();
     };
     zoomRef.current = (f: number) => {
-      camera.zoom = Math.min(3, Math.max(1, camera.zoom * f));
+      zoomGoal = null;
+      camera.zoom = Math.min(MAX_ZOOM, Math.max(1, camera.zoom * f));
       camera.updateProjectionMatrix();
     };
+    /** Start (or stop) following an agent: the camera glides over and zooms in on them. */
+    followStartRef.current = (id: AgentId | null) => {
+      const was = followRef.current;
+      followRef.current = id;
+      controls.zoomToCursor = !id;
+      if (id) zoomGoal = Math.max(camera.zoom, FOLLOW_ZOOM);
+      if (!!was !== !!id) fit();
+    };
+
+    // Tap someone in the office to follow them. A drag or a pinch is not a tap.
+    const ray = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    let down: { x: number; y: number; t: number } | null = null;
+    let fingers = 0;
+    const onDown = (e: PointerEvent) => {
+      fingers++;
+      down = fingers === 1 ? { x: e.clientX, y: e.clientY, t: performance.now() } : null;
+    };
+    const onUp = (e: PointerEvent) => {
+      fingers = Math.max(0, fingers - 1);
+      if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 10 || performance.now() - down.t > 450) return;
+      down = null;
+      const r = renderer.domElement.getBoundingClientRect();
+      ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      ray.setFromCamera(ndc, camera);
+      const groups = CREW.map((c) => agents[c.id].rig.group);
+      const hit = ray.intersectObjects(groups, true)[0];
+      if (!hit) return;
+      let o: THREE.Object3D | null = hit.object;
+      while (o && !groups.includes(o as THREE.Group)) o = o.parent;
+      const c = CREW[groups.indexOf(o as THREE.Group)];
+      if (c) followAgent(c.id);
+    };
+    const onCancel = () => {
+      fingers = Math.max(0, fingers - 1);
+      down = null;
+    };
+    renderer.domElement.addEventListener("pointerdown", onDown);
+    renderer.domElement.addEventListener("pointerup", onUp);
+    renderer.domElement.addEventListener("pointercancel", onCancel);
+
 
     const clock = new THREE.Clock();
     const tmp = new THREE.Vector3();
@@ -301,6 +360,28 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
       for (const sp of office.speakers) sp.scale.setScalar(1 + pump * 0.04);
       outside.update(dt);
 
+      // Follow the chosen agent: slide the camera and its target along with them.
+      const fid = followRef.current;
+      if (fid) {
+        const goal = tmp.copy(agents[fid].rig.group.position).setY(1);
+        const d = goal.sub(controls.target).multiplyScalar(Math.min(1, dt * 5));
+        controls.target.add(d);
+        camera.position.add(d);
+      }
+      if (zoomGoal !== null) {
+        camera.zoom += (zoomGoal - camera.zoom) * Math.min(1, dt * 4);
+        camera.updateProjectionMatrix();
+        if (Math.abs(zoomGoal - camera.zoom) < 0.01) zoomGoal = null;
+      }
+      // Don't let a drag wander off into empty space.
+      const cx = THREE.MathUtils.clamp(controls.target.x, -14, 16) - controls.target.x;
+      const cy = THREE.MathUtils.clamp(controls.target.y, -1, 4) - controls.target.y;
+      const cz = THREE.MathUtils.clamp(controls.target.z, -10, 13) - controls.target.z;
+      if (cx || cy || cz) {
+        controls.target.x += cx; controls.target.y += cy; controls.target.z += cz;
+        camera.position.x += cx; camera.position.y += cy; camera.position.z += cz;
+      }
+
       controls.update();
       renderer.render(scene, camera);
 
@@ -329,6 +410,9 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
+      renderer.domElement.removeEventListener("pointerdown", onDown);
+      renderer.domElement.removeEventListener("pointerup", onUp);
+      renderer.domElement.removeEventListener("pointercancel", onCancel);
       controls.dispose();
       renderer.dispose();
       scene.traverse((o) => {
@@ -384,8 +468,14 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
 
   const pickView = (v: View) => {
     setView(v);
+    setFollowing(null);
     viewRef.current(v);
   };
+  function followAgent(id: AgentId | null) {
+    setFollowing(id);
+    followStartRef.current(id);
+  }
+  const followed = CREW.find((c) => c.id === following);
 
   return (
     <div className={`hq3d${full ? " full" : ""}`}>
@@ -400,12 +490,18 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
           <button onClick={() => zoomRef.current(1.25)} aria-label="Zoom in">＋</button>
           <button onClick={() => zoomRef.current(0.8)} aria-label="Zoom out">－</button>
         </div>
+        {followed && (
+          <button className="hq3d-follow" style={{ borderColor: followed.color }} onClick={() => followAgent(null)}>
+            <span className="dot" style={{ background: followed.color }}>{followed.prop}</span>
+            Sinusundan si {followed.name} <b aria-label="Stop following">✕</b>
+          </button>
+        )}
         {CREW.map((c) => {
           const b = bubbles[c.id];
           return (
             <div key={c.id} className="hq3d-tag" ref={(n) => { tagRefs.current[c.id] = n; }}>
               {b && <div className="hq3d-bubble" key={b.until}>{b.text}</div>}
-              <div className="hq3d-name" style={{ background: c.color }}>{c.name}</div>
+              <button className="hq3d-name" style={{ background: c.color }} onClick={() => followAgent(c.id)}>{c.name}</button>
             </div>
           );
         })}
@@ -414,7 +510,12 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
         {CREW.map((c) => {
           const p = places[c.id];
           return (
-            <div key={c.id} className={`hq3d-agent ${p.activity}`}>
+            <div
+              key={c.id}
+              className={`hq3d-agent ${p.activity}${following === c.id ? " on" : ""}`}
+              role="button"
+              onClick={() => followAgent(following === c.id ? null : c.id)}
+            >
               <span className="dot" style={{ background: c.color }}>{c.prop}</span>
               <div>
                 <strong>{c.name}</strong> <small>{c.role}</small>

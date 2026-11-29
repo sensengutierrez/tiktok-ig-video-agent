@@ -32,7 +32,7 @@ test("srtToText strips numbers and timings", () => {
   assert.equal(srtToText(srt), "Hello po mga ka-TikTok");
 });
 
-function makeJob(id: string, kind: "video" | "photo", input: string, music = "") {
+function makeJob(id: string, kind: "video" | "photo" | "montage", input: string, music = "") {
   const job = {
     id, kind, originalName: path.basename(input), createdAt: new Date().toISOString(),
     status: "queued" as const, input: path.relative(tmp, input), tasks: [] as never[],
@@ -82,4 +82,48 @@ test("photo pipeline enhances and crops to 4:5", async () => {
   const meta = await sharp(path.join(tmp, job.finalOutput.replace("/media/", ""))).metadata();
   assert.equal(meta.width, 1080);
   assert.equal(meta.height, 1350);
+});
+
+test("montage joins videos and photos into one 9:16 video with music", async () => {
+  const sharp = (await import("sharp")).default;
+  const dir = jobDir("mon1");
+  fs.mkdirSync(dir, { recursive: true });
+  const v1 = path.join(dir, "in-00.mp4");
+  const p1 = path.join(dir, "in-01.jpg");
+  const v2 = path.join(dir, "in-02.mp4");
+  const p2 = path.join(dir, "in-03.png");
+  // Landscape clip with sound, a portrait clip with no sound, and two photos of different shapes.
+  await ffmpeg([
+    "-f", "lavfi", "-i", "testsrc=size=640x360:rate=25:duration=2",
+    "-f", "lavfi", "-i", "sine=frequency=440:duration=2:sample_rate=44100",
+    "-c:v", "libx264", "-c:a", "aac", "-shortest", v1,
+  ]);
+  await ffmpeg(["-f", "lavfi", "-i", "testsrc=size=360x640:rate=30:duration=1.5", "-c:v", "libx264", v2]);
+  await sharp({ create: { width: 1600, height: 900, channels: 3, background: "#c63" } }).jpeg().toFile(p1);
+  await sharp({ create: { width: 700, height: 1200, channels: 3, background: "#36c" } }).png().toFile(p2);
+  if (!fs.existsSync(path.join(tmp, "music", "chill.mp3"))) {
+    await ffmpeg(["-f", "lavfi", "-i", "sine=frequency=220:duration=3", path.join(tmp, "music", "chill.mp3")]);
+  }
+  const rel = (p: string) => path.relative(tmp, p);
+  const job = makeJob("mon1", "montage", v1, "chill.mp3") as any;
+  job.options.aspect = "9:16";
+  job.inputs = [
+    { kind: "video", path: rel(v1), name: "a.mp4" },
+    { kind: "photo", path: rel(p1), name: "b.jpg" },
+    { kind: "video", path: rel(v2), name: "c.mp4" },
+    { kind: "photo", path: rel(p2), name: "d.png" },
+  ];
+  job.tasks = planTasks(job);
+  assert.deepEqual(job.tasks.map((t: any) => t.agent), ["photo", "formatter", "music", "reporter"]);
+  await runPipeline(job);
+  for (const t of job.tasks) assert.equal(t.status, "done", `${t.agent}: ${t.error}`);
+  const out = path.join(tmp, job.finalOutput.replace("/media/", ""));
+  const info = await probe(out);
+  assert.equal(info.width, 1080);
+  assert.equal(info.height, 1920);
+  assert.ok(info.hasAudio);
+  // 2s + 3s + 1.5s + 3s
+  assert.ok(Math.abs(info.duration - 9.5) < 0.4, `expected ~9.5s, got ${info.duration}s`);
+  assert.match(job.report.caption, /moments/);
+  assert.ok(!fs.readdirSync(dir).some((f) => f.startsWith("piece-")), "pieces are cleaned up");
 });

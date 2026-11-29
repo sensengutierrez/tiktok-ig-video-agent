@@ -6,7 +6,8 @@ import type { Job, Options } from "./types";
  * Each file goes up in small pieces; a piece that fails is retried with a back-off,
  * so a weak signal slows the upload down instead of hanging it.
  */
-export type ItemStatus = "waiting" | "uploading" | "processing" | "error";
+/** "held": uploaded, waiting for the rest of its montage. */
+export type ItemStatus = "waiting" | "uploading" | "held" | "processing" | "error";
 export interface UploadItem {
   key: string;
   file: File;
@@ -17,6 +18,10 @@ export interface UploadItem {
   jobId?: string;
   error?: string;
   note?: string;
+  /** Files with the same group are joined into one video (montage), in the order they were added. */
+  group?: string;
+  /** Server upload id, kept for a montage. */
+  uploadId?: string;
 }
 
 let items: UploadItem[] = [];
@@ -48,14 +53,64 @@ export function addUploads(files: File[], optionsFor: (f: File) => Options): voi
   void pump();
 }
 
+/** Upload these files and join them, in this order, into one video. */
+export function addMontage(files: File[], options: Options): void {
+  const group = crypto.randomUUID();
+  for (const file of files) {
+    items.push({ key: crypto.randomUUID(), file, options, status: "waiting", progress: 0, group });
+  }
+  emit();
+  void pump();
+}
+
 export function retryUpload(key: string): void {
+  const item = items.find((i) => i.key === key);
+  if (item?.group) {
+    // A montage that failed to join: files already up only need the join again.
+    for (const i of items.filter((x) => x.group === item.group && x.status === "error")) {
+      patch(i.key, { status: i.uploadId ? "held" : "waiting", error: undefined });
+    }
+    void pump();
+    void joinMontage(item.group);
+    return;
+  }
   patch(key, { status: "waiting", error: undefined });
   void pump();
 }
 
 export function removeUpload(key: string): void {
+  const item = items.find((i) => i.key === key);
   items = items.filter((i) => i.key !== key || i.status === "uploading");
   emit();
+  if (item?.group) void joinMontage(item.group);
+}
+
+const joining = new Set<string>();
+/** Once every file of a montage is up, ask the server to join them. */
+async function joinMontage(group: string): Promise<void> {
+  const g = items.filter((i) => i.group === group);
+  if (!g.length || joining.has(group) || !g.every((i) => i.status === "held")) return;
+  if (g.length < 2) {
+    g.forEach((i) => patch(i.key, { status: "error", error: "Kailangan ng 2 o higit pang files" }));
+    return;
+  }
+  joining.add(group);
+  const last = g[g.length - 1].key;
+  try {
+    patch(last, { note: "Pinagsasama..." });
+    const job = await withRetry(last, () =>
+      fetch("/api/montage", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ uploads: g.map((i) => i.uploadId), options: g[0].options }),
+      }).then((r) => json<Job>(r)),
+    );
+    g.forEach((i) => patch(i.key, { status: "processing", jobId: job.id, note: undefined }));
+  } catch (e) {
+    g.forEach((i) => patch(i.key, { status: "error", error: (e as Error).message, note: undefined }));
+  } finally {
+    joining.delete(group);
+  }
 }
 
 export function clearFinished(): void {
@@ -74,7 +129,12 @@ async function pump(): Promise<void> {
     active++;
     patch(next.key, { status: "uploading", progress: 0, note: undefined });
     uploadOne(next)
-      .then((job) => patch(next.key, { status: "processing", progress: 1, jobId: job.id, note: undefined }))
+      .then((r) => {
+        if ("held" in r) {
+          patch(next.key, { status: "held", progress: 1, uploadId: r.id, note: undefined });
+          void joinMontage(next.group!);
+        } else patch(next.key, { status: "processing", progress: 1, jobId: r.id, note: undefined });
+      })
       .catch((e: Error) => patch(next.key, { status: "error", error: e.message, note: undefined }))
       .finally(() => {
         active--;
@@ -84,9 +144,13 @@ async function pump(): Promise<void> {
 }
 
 async function json<T>(r: Response): Promise<T> {
-  const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error((body as { error?: string }).error ?? `Server error ${r.status}`);
-  return body as T;
+  if (!r.ok) {
+    const body = (await r.json().catch(() => ({}))) as { error?: string };
+    const err = new Error(body.error ?? `Server error ${r.status}`) as Error & { status: number };
+    err.status = r.status;
+    throw err;
+  }
+  return (await r.json()) as T;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -126,7 +190,7 @@ function putChunk(url: string, blob: Blob, onProgress: (loaded: number) => void)
   });
 }
 
-async function uploadOne(item: UploadItem): Promise<Job> {
+async function uploadOne(item: UploadItem): Promise<Job | { id: string; held: true }> {
   const { file, key } = item;
   const type = file.type || (/\.(mov|mp4|m4v|webm|mkv)$/i.test(file.name) ? "video/mp4" : "image/jpeg");
   const start = await withRetry(key, () =>
@@ -160,14 +224,18 @@ async function uploadOne(item: UploadItem): Promise<Job> {
   await Promise.all(Array.from({ length: Math.min(3, chunks) }, worker));
 
   return withRetry(key, async () => {
-    const r = await fetch(`/api/uploads/${id}/complete`, { method: "POST" });
+    const r = await fetch(`/api/uploads/${id}/complete`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ hold: Boolean(item.group) }),
+    });
     if (r.status === 409) {
       // Server lost a piece (e.g. it restarted). Send just the missing ones again.
       const { missing } = (await r.json()) as { missing: number[] };
       for (const i of missing) await putChunk(`/api/uploads/${id}/chunks/${i}`, file.slice(i * chunkSize, (i + 1) * chunkSize), () => {});
       throw new Error("Kulang pa ang pieces");
     }
-    return json<Job>(r);
+    return json<Job | { id: string; held: true }>(r);
   });
 }
 
