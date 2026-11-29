@@ -1,0 +1,40 @@
+import path from "node:path";
+import { ENCODE, ffmpeg, frameSize, probe } from "../ffmpeg.js";
+import type { Agent, AgentResult } from "../types.js";
+
+export function formatFilter(w: number, h: number, fit: "blur" | "crop"): string {
+  if (fit === "crop") {
+    return `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1`;
+  }
+  return [
+    `[0:v]split[a][b]`,
+    `[a]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},boxblur=20:5[bg]`,
+    `[b]scale=${w}:${h}:force_original_aspect_ratio=decrease[fg]`,
+    `[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[v]`,
+  ].join(";");
+}
+
+export const formatter: Agent = {
+  id: "formatter",
+  title: "Formatter",
+  task: "I-format sa tamang size (9:16 para sa TikTok/Reels)",
+  appliesTo: ["video"],
+  async run(ctx): Promise<AgentResult> {
+    const { w, h } = frameSize(ctx.job.options.aspect);
+    const info = await probe(ctx.inputPath);
+    const out = path.join(ctx.workDir, "02-format.mp4");
+    const fit = ctx.job.options.fit;
+    const vf = formatFilter(w, h, fit);
+    const args =
+      fit === "crop"
+        ? ["-i", ctx.inputPath, "-vf", vf]
+        : ["-i", ctx.inputPath, "-filter_complex", vf, "-map", "[v]", "-map", "0:a?"];
+    await ffmpeg([...args, "-r", "30", ...ENCODE, out]);
+    return {
+      status: "done",
+      outputPath: out,
+      summary: `Ginawang ${w}x${h} (${ctx.job.options.aspect}, ${fit === "blur" ? "blurred background" : "crop"}).`,
+      metrics: { from: `${info.width}x${info.height}`, to: `${w}x${h}`, fps: 30 },
+    };
+  },
+};
