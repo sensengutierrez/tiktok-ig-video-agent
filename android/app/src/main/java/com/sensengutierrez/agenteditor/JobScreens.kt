@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -219,13 +220,24 @@ fun JobScreen(server: String, id: String, onBack: () -> Unit) {
             }
             item {
                 val ext = out.substringAfterLast('.', if (j.kind == "photo") "jpg" else "mp4")
-                val fileName = j.originalName.substringBeforeLast('.') + "-edited.$ext"
+                val fileName = Saver.safeName(j.originalName.substringBeforeLast('.') + "-edited.$ext")
+                val saveState = Saver.states[j.id]
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        onClick = { save(ctx, url, fileName, j.kind == "photo", j.id, j.thumb) },
+                        enabled = saveState !is Saver.State.Saving,
+                        onClick = { Saver.save(ctx, url, fileName, j.kind == "photo", j.id, j.thumb) },
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.buttonColors(containerColor = Pink),
-                    ) { Text("⬇ I-save sa phone") }
+                    ) {
+                        Text(
+                            when (saveState) {
+                                is Saver.State.Saving -> "Sine-save ${(saveState.progress * 100).toInt()}%"
+                                is Saver.State.Done -> "✓ Na-save"
+                                else -> "⬇ I-save sa phone"
+                            },
+                        )
+                    }
                     Button(
                         enabled = !sharing,
                         onClick = {
@@ -242,6 +254,18 @@ fun JobScreen(server: String, id: String, onBack: () -> Unit) {
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2B2B38)),
                     ) { Text(if (sharing) "Hinahanda..." else "↗ Share sa TikTok/IG") }
+                }
+                when (saveState) {
+                    is Saver.State.Saving -> LinearProgressIndicator(
+                        progress = { saveState.progress },
+                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(6.dp)),
+                        color = Pink,
+                        trackColor = Line,
+                    )
+                    is Saver.State.Done -> Text("Nasa ${saveState.folder} na. Makikita rin sa Gallery tab at sa Gallery app (album \"AgentEditor\").", color = Green, fontSize = 13.sp)
+                    is Saver.State.Failed -> Text("Hindi na-save: ${saveState.message}", color = Red, fontSize = 13.sp)
+                    null -> {}
+                }
                 }
             }
         }
@@ -286,22 +310,6 @@ fun JobScreen(server: String, id: String, onBack: () -> Unit) {
             }
         }
     }
-}
-
-/** Saves into Movies/AgentEditor or Pictures/AgentEditor so it shows up in the gallery. */
-private fun save(ctx: Context, url: String, name: String, photo: Boolean, jobId: String, thumb: String?) {
-    val dm = ctx.getSystemService(DownloadManager::class.java)
-    val req = DownloadManager.Request(Uri.parse(url))
-        .setTitle(name)
-        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-        .setDestinationInExternalPublicDir(
-            if (photo) Environment.DIRECTORY_PICTURES else Environment.DIRECTORY_MOVIES,
-            "AgentEditor/$name",
-        )
-    val id = dm.enqueue(req)
-    Saved.add(ctx, Saved.Item(jobId, name, photo, id, thumb, System.currentTimeMillis()))
-    val folder = if (photo) "Pictures/AgentEditor" else "Movies/AgentEditor"
-    Toast.makeText(ctx, "Sine-save sa $folder (makikita rin sa Gallery tab)", Toast.LENGTH_LONG).show()
 }
 
 /** Downloads to the app cache and opens the share sheet (TikTok, IG, Messenger...). */
