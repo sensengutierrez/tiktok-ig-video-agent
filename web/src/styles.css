@@ -209,3 +209,5 @@ ol.steps li { margin-bottom: 6px; }
   .hq3d-agent small:not(.act) { display: none; }
   .fab { right: 184px; }
 }
+.hq3d-tag:has(.hq3d-bubble) { z-index: 2; }
+.hq3d-views button.off { opacity: .7; }

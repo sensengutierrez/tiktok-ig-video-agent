@@ -1,6 +1,7 @@
 package com.sensengutierrez.agenteditor
 
 import android.Manifest
+import android.content.res.Configuration
 import android.annotation.SuppressLint
 import android.net.Uri
 import android.os.Build
@@ -10,7 +11,13 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -26,6 +33,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,6 +50,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -68,38 +79,16 @@ fun AppRoot(shared: MutableState<List<Uri>>, openJob: MutableState<String?>) {
         if (job != null) openJob.value = null else tab = Tab.HQ
     }
 
-    Scaffold(
-        containerColor = Bg,
-        bottomBar = {
-            NavigationBar(containerColor = Panel) {
-                Tab.entries.forEach { t ->
-                    NavigationBarItem(
-                        selected = tab == t,
-                        onClick = {
-                            tab = t
-                            if (t != Tab.Jobs) openJob.value = null
-                        },
-                        icon = {
-                            Icon(
-                                when (t) {
-                                    Tab.HQ -> Icons.Filled.Home
-                                    Tab.Upload -> Icons.Filled.Add
-                                    Tab.Jobs -> Icons.AutoMirrored.Filled.List
-                                    Tab.Settings -> Icons.Filled.Settings
-                                },
-                                contentDescription = t.label,
-                            )
-                        },
-                        label = { Text(t.label) },
-                        colors = NavigationBarItemDefaults.colors(indicatorColor = Pink.copy(alpha = 0.25f)),
-                    )
-                }
-            }
-        },
-    ) { pad ->
-        Box(Modifier.padding(pad).fillMaxSize()) {
+    val hq = rememberHQWeb(server)
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val select: (Tab) -> Unit = { t ->
+        tab = t
+        if (t != Tab.Jobs) openJob.value = null
+    }
+    val content: @Composable () -> Unit = {
+        Box(Modifier.fillMaxSize()) {
             // The 3D HQ stays loaded so switching back to it is instant.
-            HQWeb(server = server, visible = tab == Tab.HQ)
+            HQWeb(hq, visible = tab == Tab.HQ)
             when (tab) {
                 Tab.HQ -> {}
                 Tab.Upload -> UploadScreen(
@@ -119,27 +108,87 @@ fun AppRoot(shared: MutableState<List<Uri>>, openJob: MutableState<String?>) {
         }
     }
 
+    if (landscape) {
+        // Landscape: tabs move to a slim rail on the left so the HQ gets the full height.
+        Row(Modifier.fillMaxSize().background(Bg).windowInsetsPadding(WindowInsets.systemBars)) {
+            NavigationRail(containerColor = Panel) {
+                Spacer(Modifier.weight(1f))
+                Tab.entries.forEach { t ->
+                    NavigationRailItem(
+                        selected = tab == t,
+                        onClick = { select(t) },
+                        icon = { Icon(iconFor(t), contentDescription = t.label) },
+                        label = { Text(t.label) },
+                        colors = NavigationRailItemDefaults.colors(indicatorColor = Pink.copy(alpha = 0.25f)),
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+            }
+            Box(Modifier.weight(1f).fillMaxSize()) { content() }
+        }
+    } else {
+        Scaffold(
+            containerColor = Bg,
+            bottomBar = {
+                NavigationBar(containerColor = Panel) {
+                    Tab.entries.forEach { t ->
+                        NavigationBarItem(
+                            selected = tab == t,
+                            onClick = { select(t) },
+                            icon = { Icon(iconFor(t), contentDescription = t.label) },
+                            label = { Text(t.label) },
+                            colors = NavigationBarItemDefaults.colors(indicatorColor = Pink.copy(alpha = 0.25f)),
+                        )
+                    }
+                }
+            },
+        ) { pad ->
+            Box(Modifier.padding(pad).fillMaxSize()) { content() }
+        }
+    }
+
     update?.let { info -> UpdateDialog(info, onDismiss = { update = null }) }
 }
 
+private fun iconFor(t: Tab) = when (t) {
+    Tab.HQ -> Icons.Filled.Home
+    Tab.Upload -> Icons.Filled.Add
+    Tab.Jobs -> Icons.AutoMirrored.Filled.List
+    Tab.Settings -> Icons.Filled.Settings
+}
+
+class HQWebState(val web: WebView) {
+    var loading by mutableStateOf(true)
+}
+
+/** One WebView for the whole app, so rotating or switching tabs never reloads the HQ. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun HQWeb(server: String, visible: Boolean) {
+fun rememberHQWeb(server: String): HQWebState {
     val ctx = LocalContext.current
-    var loading by remember { mutableStateOf(true) }
-    val web = remember(server) {
-        WebView(ctx).apply {
+    return remember(server) {
+        val web = WebView(ctx)
+        val state = HQWebState(web)
+        web.apply {
             setBackgroundColor(android.graphics.Color.rgb(15, 15, 20))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            // Let the HQ play its sounds without waiting for a tap.
+            settings.mediaPlaybackRequiresUserGesture = false
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
-                    loading = false
+                    state.loading = false
                 }
             }
             loadUrl("$server/?embed=1#/")
         }
+        state
     }
+}
+
+@Composable
+fun HQWeb(state: HQWebState, visible: Boolean) {
+    val web = state.web
     LaunchedEffect(visible) { if (visible) web.onResume() else web.onPause() }
     if (!visible) return
     Box(Modifier.fillMaxSize()) {
@@ -150,7 +199,7 @@ fun HQWeb(server: String, visible: Boolean) {
             },
             modifier = Modifier.fillMaxSize(),
         )
-        if (loading) {
+        if (state.loading) {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator(color = Pink)
                 Text("Ginigising ang server... (hanggang 1 minuto)", color = Muted, modifier = Modifier.padding(top = 12.dp))
