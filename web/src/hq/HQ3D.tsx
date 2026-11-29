@@ -7,6 +7,9 @@ import { buildCharacter, buildOffice, SLOTS, type CharacterRig } from "./office"
 
 type View = "3d" | "top";
 const ISO = new THREE.Vector3(16, 18, 18);
+// On a tall phone screen, look along the office's long side so it fills the screen.
+const ISO_PORTRAIT = new THREE.Vector3(22, 22, 6);
+const isoFor = (el: HTMLElement) => (el.clientWidth / Math.max(1, el.clientHeight) < 0.8 ? ISO_PORTRAIT : ISO);
 const TOP = new THREE.Vector3(0, 30, 0.01);
 
 interface Agent {
@@ -21,7 +24,16 @@ interface Agent {
  * and plays tennis, works out or has coffee when there's nothing to edit.
  * Everything runs in the browser; chatter is canned lines, so it costs no tokens.
  */
-export function HQ3D({ tasks, active }: { tasks: AgentTask[]; active: boolean }) {
+export interface HQProps {
+  tasks: AgentTask[];
+  active: boolean;
+  /** Fill the parent edge to edge, with the agent panel floating over the scene. */
+  full?: boolean;
+  /** When false the render loop pauses (e.g. another tab is open). */
+  visible?: boolean;
+}
+
+export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
   const statusById = useMemo(() => {
     const m: Partial<Record<AgentId, AgentTask["status"]>> = {};
     for (const t of tasks) m[t.agent as AgentId] = t.status;
@@ -34,6 +46,9 @@ export function HQ3D({ tasks, active }: { tasks: AgentTask[]; active: boolean })
   const mount = useRef<HTMLDivElement>(null);
   const tagRefs = useRef<Partial<Record<AgentId, HTMLDivElement | null>>>({});
   const viewRef = useRef<(v: View) => void>(() => {});
+  const zoomRef = useRef<(f: number) => void>(() => {});
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
   const [view, setView] = useState<View>("3d");
   const [bubbles, setBubbles] = useState<Partial<Record<AgentId, { text: string; until: number }>>>({});
   const say = (id: AgentId, text: string, ms = 2800) =>
@@ -50,12 +65,13 @@ export function HQ3D({ tasks, active }: { tasks: AgentTask[]; active: boolean })
 
     const scene = new THREE.Scene();
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 200);
-    camera.position.copy(ISO);
+    camera.position.copy(isoFor(el));
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.maxPolarAngle = Math.PI / 2.2;
-    controls.minZoom = 0.6;
-    controls.maxZoom = 3;
+    // No wheel/pinch zoom: scrolling the page used to resize the office. Zoom is on the +/- buttons.
+    controls.enableZoom = false;
+    controls.enablePan = false;
     controls.target.set(0, 0, 0);
 
     scene.add(new THREE.HemisphereLight("#ffffff", "#5a5f80", 1.6));
@@ -79,29 +95,56 @@ export function HQ3D({ tasks, active }: { tasks: AgentTask[]; active: boolean })
       agents[c.id] = { rig, pos: slot.pos.clone(), heading: 0, phase: i * 1.3 };
     });
 
+    // Fit the whole office into the stage, the same way every time:
+    // measure the office's corners from the camera's angle and size the view to them.
+    const corners: THREE.Vector3[] = [];
+    for (const x of [-12.3, 12.3]) for (const y of [-0.6, 2.6]) for (const z of [-8.3, 8.3]) corners.push(new THREE.Vector3(x, y, z));
+    const right = new THREE.Vector3();
+    const up = new THREE.Vector3();
+    const fwd = new THREE.Vector3();
+    let size = { w: 0, h: 0 };
     const fit = () => {
       const w = el.clientWidth;
       const h = el.clientHeight;
-      renderer.setSize(w, h);
+      if (!w || !h) return;
+      if (w !== size.w || h !== size.h) renderer.setSize(w, h);
+      size = { w, h };
+      camera.lookAt(controls.target);
+      camera.updateMatrixWorld();
+      camera.matrixWorld.extractBasis(right, up, fwd);
+      let halfW = 0;
+      let halfH = 0;
+      for (const c of corners) {
+        const d = c.clone().sub(controls.target);
+        halfW = Math.max(halfW, Math.abs(d.dot(right)));
+        halfH = Math.max(halfH, Math.abs(d.dot(up)));
+      }
+      halfW *= 1.04;
+      halfH *= 1.04;
       const aspect = w / h;
-      // Show the whole floor whether the screen is wide (desktop) or tall (phone).
-      const halfH = Math.max(9.6, 14 / aspect);
-      camera.left = -halfH * aspect;
-      camera.right = halfH * aspect;
-      camera.top = halfH;
-      camera.bottom = -halfH;
+      if (halfW / halfH > aspect) halfH = halfW / aspect;
+      else halfW = halfH * aspect;
+      Object.assign(camera, { left: -halfW, right: halfW, top: halfH, bottom: -halfH });
       camera.updateProjectionMatrix();
     };
-    const ro = new ResizeObserver(fit);
+    // Only refit when the stage really changes size (not when a phone's address bar slides).
+    const ro = new ResizeObserver(() => {
+      if (Math.abs(el.clientWidth - size.w) > 1 || Math.abs(el.clientHeight - size.h) > 40) fit();
+      else renderer.setSize(el.clientWidth, el.clientHeight);
+    });
     ro.observe(el);
     fit();
 
     viewRef.current = (v: View) => {
-      camera.position.copy(v === "top" ? TOP : ISO);
+      camera.position.copy(v === "top" ? TOP : isoFor(el));
       camera.zoom = 1;
-      camera.updateProjectionMatrix();
       controls.target.set(0, 0, 0);
       controls.update();
+      fit();
+    };
+    zoomRef.current = (f: number) => {
+      camera.zoom = Math.min(3, Math.max(1, camera.zoom * f));
+      camera.updateProjectionMatrix();
     };
 
     const clock = new THREE.Clock();
@@ -110,6 +153,10 @@ export function HQ3D({ tasks, active }: { tasks: AgentTask[]; active: boolean })
 
     const loop = () => {
       raf = requestAnimationFrame(loop);
+      if (!visibleRef.current || document.hidden) {
+        clock.getDelta();
+        return;
+      }
       const dt = Math.min(clock.getDelta(), 0.05);
       const t = clock.elapsedTime;
       const p = placesRef.current;
@@ -272,12 +319,14 @@ export function HQ3D({ tasks, active }: { tasks: AgentTask[]; active: boolean })
   };
 
   return (
-    <div className="hq3d">
+    <div className={`hq3d${full ? " full" : ""}`}>
       <div className="hq3d-stage" ref={mount}>
         <div className="hq3d-views">
           <button className={view === "3d" ? "on" : ""} onClick={() => pickView("3d")}>3D</button>
           <button className={view === "top" ? "on" : ""} onClick={() => pickView("top")}>Top</button>
-          <button onClick={() => pickView(view)}>Reset</button>
+          <button onClick={() => pickView(view)} aria-label="Reset view">↺</button>
+          <button onClick={() => zoomRef.current(1.25)} aria-label="Zoom in">＋</button>
+          <button onClick={() => zoomRef.current(0.8)} aria-label="Zoom out">－</button>
         </div>
         {CREW.map((c) => {
           const b = bubbles[c.id];

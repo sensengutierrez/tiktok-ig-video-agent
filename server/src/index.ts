@@ -96,7 +96,15 @@ app.post("/share", upload.single("file"), (req, res) => {
   res.redirect(303, "error" in r ? "/#/" : `/#/job/${r.job.id}`);
 });
 
-app.use("/media", express.static(config.dataDir, { fallthrough: false }));
+// ?download=1 makes the browser save the file instead of playing it (needed inside the Android app).
+app.use("/media", (req, res, next) => {
+  if (req.query.download === undefined) return next();
+  const rel = decodeURIComponent(req.path).replace(/^\/+/, "");
+  const abs = path.resolve(config.dataDir, rel);
+  if (!abs.startsWith(config.dataDir + path.sep) || !fs.existsSync(abs)) return res.status(404).end();
+  res.download(abs, typeof req.query.name === "string" ? path.basename(req.query.name) : path.basename(abs));
+});
+app.use("/media", express.static(config.dataDir, { fallthrough: false, maxAge: "1h" }));
 
 // Serve the built web app (PWA) in production.
 const webDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../web/dist");

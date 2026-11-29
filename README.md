@@ -51,6 +51,16 @@ To install on your phone, open the site over HTTPS (deploy it, or use a tunnel s
 
 Uses the `Dockerfile` (Node 22 + ffmpeg) and `render.yaml`. The free plan sleeps when idle and its disk resets on redeploy, so download your edited files.
 
+## Android app (APK)
+
+`android-app/` is a Capacitor wrapper that opens the live site full screen. GitHub Actions builds it on every change to `android-app/` and publishes it at:
+
+https://github.com/sensengutierrez/tiktok-ig-video-agent/releases/download/apk-latest/agent-editor.apk
+
+Install: open that link on the phone, download, tap the file, allow "Install unknown apps" for your browser, then Install. Because the app loads the live site, web updates show up in the app without reinstalling.
+
+The APK is signed with the repo's `android-app/debug.keystore` (a debug key, not secret), so a new build installs over an old one.
+
 ## Test
 
 ```bash

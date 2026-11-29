@@ -44,7 +44,7 @@ export function JobPage({ id }: { id: string }) {
       <div className="bar"><div style={{ width: `${pct}%` }} /></div>
       <small className="muted">{finished} sa {job.tasks.length} agents tapos</small>
 
-      {busy && <HQ tasks={job.tasks} active />}
+      {busy && <div className="hq-embed"><HQ tasks={job.tasks} active /></div>}
       {!busy && job.finalOutput && <Result job={job} />}
 
       <h3 className="section">Task ng bawat agent</h3>
@@ -59,6 +59,16 @@ function Result({ job }: { job: Job }) {
   const url = job.finalOutput!;
   const name = `edited-${job.originalName.replace(/\.\w+$/, "")}.${job.kind === "video" ? "mp4" : "jpg"}`;
   const [copied, setCopied] = useState(false);
+
+  // Inside the Android app, downloads and the share sheet don't work in the WebView,
+  // so open the file in the phone's browser instead, where Save works.
+  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean; Plugins?: { Browser?: { open: (o: { url: string }) => Promise<void> } } } }).Capacitor;
+  const inApp = Boolean(cap?.isNativePlatform?.());
+  const downloadUrl = `${location.origin}${url}?download=1&name=${encodeURIComponent(name)}`;
+  async function saveInApp() {
+    if (cap?.Plugins?.Browser) await cap.Plugins.Browser.open({ url: downloadUrl });
+    else window.open(downloadUrl, "_blank");
+  }
 
   async function share() {
     const blob = await (await fetch(url)).blob();
@@ -81,8 +91,12 @@ function Result({ job }: { job: Job }) {
     <section className="card result">
       {job.kind === "video" ? <video src={url} controls playsInline /> : <img src={url} alt="edited" />}
       <div className="row">
-        <a className="primary" href={url} download={name}>⬇ I-save</a>
-        <button className="primary alt" onClick={share}>↗ Share sa TikTok/IG</button>
+        {inApp ? (
+          <button className="primary" onClick={saveInApp}>⬇ I-save</button>
+        ) : (
+          <a className="primary" href={url} download={name}>⬇ I-save</a>
+        )}
+        <button className="primary alt" onClick={inApp ? saveInApp : share}>↗ Share sa TikTok/IG</button>
       </div>
       {job.report && (
         <div className="report">

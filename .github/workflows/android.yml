@@ -1,0 +1,60 @@
+name: Android APK
+
+# Builds the Android app (a Capacitor wrapper that opens the live site full screen).
+# On main it publishes the APK to the "apk-latest" release so it can be downloaded from a phone.
+on:
+  push:
+    branches: [main]
+    paths: ["android-app/**", ".github/workflows/android.yml"]
+  pull_request:
+    paths: ["android-app/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Install Capacitor
+        run: npm install
+      - name: Create Android project
+        run: |
+          npx cap add android
+          npx capacitor-assets generate --android
+          npx cap sync android
+      - name: Use the repo's fixed debug key, so new APKs install over old ones
+        run: |
+          mkdir -p ~/.android
+          cp debug.keystore ~/.android/debug.keystore
+      - name: Build APK
+        working-directory: android-app/android
+        run: ./gradlew assembleDebug --no-daemon
+      - name: Collect APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/agent-editor.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-editor-apk
+          path: agent-editor.apk
+      - name: Publish to the apk-latest release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete apk-latest --yes --cleanup-tag || echo "no previous release"
+          gh release create apk-latest "$GITHUB_WORKSPACE/agent-editor.apk" \
+            --title "Agent Editor Android app" \
+            --notes "I-download ang agent-editor.apk sa phone mo at i-install. Build ng commit ${GITHUB_SHA::7}." \
+            --target "$GITHUB_SHA"

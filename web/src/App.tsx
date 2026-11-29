@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getJSON } from "./api";
+import { prefetchHQ } from "./hq/LazyHQ";
 import { HQPage } from "./pages/HQPage";
 import { JobPage } from "./pages/JobPage";
 import { JobsPage } from "./pages/JobsPage";
@@ -25,6 +26,7 @@ function useVersion() {
 
 export function App() {
   const route = useHashRoute();
+  useEffect(prefetchHQ, []);
   const version = useVersion();
   const jobMatch = route.match(/^#\/job\/([\w-]+)/);
   const tab = jobMatch || route.startsWith("#/jobs") ? "jobs" : route.startsWith("#/upload") ? "upload" : "hq";
@@ -35,7 +37,11 @@ export function App() {
         {version && <span className="version">v {version}</span>}
       </header>
       <main>
-        {jobMatch ? <JobPage id={jobMatch[1]} /> : tab === "jobs" ? <JobsPage /> : tab === "upload" ? <UploadPage /> : <HQPage />}
+        {/* HQ stays mounted (just hidden) so switching back to it is instant. */}
+        <div hidden={tab !== "hq"}>
+          <HQPage visible={tab === "hq"} />
+        </div>
+        {jobMatch ? <JobPage id={jobMatch[1]} /> : tab === "jobs" ? <JobsPage /> : tab === "upload" ? <UploadPage /> : null}
       </main>
       <nav className="tabbar">
         <a href="#/" className={tab === "hq" ? "active" : ""}>

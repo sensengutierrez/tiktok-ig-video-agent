@@ -90,38 +90,59 @@ h3 { margin: 0 0 8px; font-size: 15px; }
 .logs { font-size: 11px; background: var(--bg); padding: 8px; border-radius: 8px; white-space: pre-wrap; color: var(--muted); }
 
 /* ---------- Agent HQ (3D) ---------- */
-.page.wide { max-width: 1280px; }
-.hq3d { display: grid; grid-template-columns: 1fr; gap: 10px; }
-.hq3d-stage { position: relative; aspect-ratio: 1 / 1; max-height: 70vh; width: 100%; border-radius: 18px; overflow: hidden;
-  border: 1px solid var(--line); background: radial-gradient(ellipse at 50% 40%, #2c2d44, #15151f); touch-action: none; }
+:root { --topbar-h: calc(48px + env(safe-area-inset-top)); --tabbar-h: calc(60px + env(safe-area-inset-bottom)); }
+.topbar { height: var(--topbar-h); box-sizing: border-box; }
+.tabbar { height: var(--tabbar-h); box-sizing: border-box; }
+.tabbar a { padding: 8px 0; }
+/* Full screen HQ: fixed between the top bar and tab bar. svh units don't change when the address bar slides. */
+.hq-full { position: fixed; left: 0; right: 0; top: var(--topbar-h); bottom: var(--tabbar-h); }
+.hq-embed { height: min(64svh, 560px); }
+.hq3d { position: relative; height: 100%; display: flex; flex-direction: column; gap: 10px; }
+.hq3d-stage { position: relative; flex: 1; min-height: 0; border-radius: 18px; overflow: hidden; border: 1px solid var(--line);
+  background: radial-gradient(ellipse at 50% 40%, #2c2d44, #15151f); touch-action: none; user-select: none; -webkit-user-select: none; }
+.hq3d.full .hq3d-stage { border: 0; border-radius: 0; }
 .hq3d-stage canvas { display: block; width: 100%; height: 100%; }
 .hq3d-views { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; z-index: 2; }
-.hq3d-views button { border: 1px solid rgba(255,255,255,.15); background: rgba(15,15,20,.7); color: var(--text);
-  border-radius: 99px; padding: 5px 12px; font-size: 12px; font-weight: 700; backdrop-filter: blur(6px); }
+.hq3d-views button { min-width: 36px; height: 34px; border: 1px solid rgba(255,255,255,.15); background: rgba(15,15,20,.75); color: var(--text);
+  border-radius: 99px; padding: 0 12px; font-size: 13px; font-weight: 700; backdrop-filter: blur(6px); }
 .hq3d-views button.on { background: var(--pink); border-color: var(--pink); }
 .hq3d-tag { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 4px;
   pointer-events: none; will-change: transform; z-index: 1; }
 .hq3d-name { font-size: 10px; font-weight: 800; color: #fff; padding: 1px 7px; border-radius: 99px; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
 .hq3d-bubble { background: #fff; color: #1b1b26; font-size: 11px; font-weight: 600; padding: 4px 9px; border-radius: 12px;
-  white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.35); position: relative; animation: hq-pop .25s ease-out; }
+  white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.35); position: relative; animation: hq-pop .2s ease-out; }
 .hq3d-bubble::after { content: ""; position: absolute; left: 50%; bottom: -5px; margin-left: -5px;
   border: 5px solid transparent; border-bottom: 0; border-top-color: #fff; }
-.hq3d-panel { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
-.hq3d-agent { display: flex; gap: 8px; align-items: center; background: var(--panel); border: 1px solid var(--line);
-  border-radius: 12px; padding: 8px; min-width: 0; }
-.hq3d-agent .dot { width: 30px; height: 30px; flex: none; border-radius: 10px; display: grid; place-items: center; font-size: 15px; }
-.hq3d-agent div { min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.hq3d-panel { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; }
+.hq3d-panel::-webkit-scrollbar { display: none; }
+.hq3d.full .hq3d-panel { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px; z-index: 2; }
+.hq3d-agent { flex: none; display: flex; gap: 8px; align-items: center; background: rgba(25,25,34,.88); border: 1px solid var(--line);
+  border-radius: 12px; padding: 7px 10px 7px 7px; backdrop-filter: blur(8px); }
+.hq3d-agent .dot { width: 28px; height: 28px; flex: none; border-radius: 9px; display: grid; place-items: center; font-size: 14px; }
+.hq3d-agent div { display: flex; flex-direction: column; line-height: 1.2; }
 .hq3d-agent strong { font-size: 13px; }
-.hq3d-agent small { font-size: 11px; color: var(--muted); }
+.hq3d-agent small { font-size: 11px; color: var(--muted); white-space: nowrap; }
 .hq3d-agent .act { color: var(--text); }
 .hq3d-agent.working { border-color: var(--cyan); }
 .hq3d-agent.working .act { color: var(--cyan); font-weight: 700; }
+.hq-status-card { position: absolute; top: 10px; left: 10px; max-width: calc(100% - 220px); min-width: 150px; z-index: 2; display: flex; flex-direction: column;
+  background: rgba(25,25,34,.88); border: 1px solid var(--line); border-radius: 14px; padding: 8px 12px; color: var(--text); backdrop-filter: blur(8px); }
+.hq-status-card strong { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hq-status-card small { font-size: 11px; color: var(--muted); }
+.fab { position: absolute; right: 14px; bottom: 76px; z-index: 3; width: 56px; height: 56px; border-radius: 50%; background: var(--pink);
+  color: #fff; display: grid; place-items: center; font-size: 30px; box-shadow: 0 6px 20px rgba(255,59,107,.45); }
 @keyframes hq-pop { from { transform: scale(.6); opacity: 0; } }
-@media (min-width: 900px) {
-  .hq3d { grid-template-columns: 1fr 240px; }
-  .hq3d-stage { aspect-ratio: auto; height: 620px; max-height: none; }
-  .hq3d-panel { grid-template-columns: 1fr; align-content: start; }
+@media (max-width: 520px) {
+  .hq-status-card { top: 54px; max-width: calc(100% - 20px); }
 }
+@media (min-width: 900px) {
+  .hq3d.full .hq3d-panel { left: auto; top: 54px; bottom: auto; width: 230px; flex-direction: column; overflow: visible; }
+  .fab { bottom: 20px; }
+}
+/* Snappy taps */
+button, .primary, .fab, .tabbar a, .card { transition: transform .08s ease, opacity .08s; }
+button:active, .primary:active, .fab:active, .tabbar a:active, a.card:active { transform: scale(.96); }
+* { -webkit-tap-highlight-color: transparent; }
 .hq-status { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 14px; }
 .hq-status strong { font-size: 15px; }
 .version { float: right; font-size: 11px; font-weight: 500; color: var(--muted); margin-top: 3px; }
