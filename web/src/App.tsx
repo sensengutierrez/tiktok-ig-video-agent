@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { HQPage } from "./pages/HQPage";
 import { JobPage } from "./pages/JobPage";
 import { JobsPage } from "./pages/JobsPage";
 import { UploadPage } from "./pages/UploadPage";
@@ -16,16 +17,21 @@ function useHashRoute() {
 export function App() {
   const route = useHashRoute();
   const jobMatch = route.match(/^#\/job\/([\w-]+)/);
-  const tab = route.startsWith("#/jobs") || jobMatch ? "jobs" : "edit";
+  const tab = jobMatch || route.startsWith("#/jobs") ? "jobs" : route.startsWith("#/upload") ? "upload" : "hq";
   return (
     <div className="app">
       <header className="topbar">
         <span className="logo">▶</span> Agent Editor
       </header>
-      <main>{jobMatch ? <JobPage id={jobMatch[1]} /> : tab === "jobs" ? <JobsPage /> : <UploadPage />}</main>
+      <main>
+        {jobMatch ? <JobPage id={jobMatch[1]} /> : tab === "jobs" ? <JobsPage /> : tab === "upload" ? <UploadPage /> : <HQPage />}
+      </main>
       <nav className="tabbar">
-        <a href="#/" className={tab === "edit" ? "active" : ""}>
-          <span>＋</span>Edit
+        <a href="#/" className={tab === "hq" ? "active" : ""}>
+          <span>🏢</span>HQ
+        </a>
+        <a href="#/upload" className={tab === "upload" ? "active" : ""}>
+          <span>＋</span>Upload
         </a>
         <a href="#/jobs" className={tab === "jobs" ? "active" : ""}>
           <span>☰</span>Reports
