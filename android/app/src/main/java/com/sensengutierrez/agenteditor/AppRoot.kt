@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -84,7 +84,7 @@ fun AppRoot(shared: MutableState<List<Uri>>, openJob: MutableState<String?>) {
                                 when (t) {
                                     Tab.HQ -> Icons.Filled.Home
                                     Tab.Upload -> Icons.Filled.Add
-                                    Tab.Jobs -> Icons.Filled.List
+                                    Tab.Jobs -> Icons.AutoMirrored.Filled.List
                                     Tab.Settings -> Icons.Filled.Settings
                                 },
                                 contentDescription = t.label,
