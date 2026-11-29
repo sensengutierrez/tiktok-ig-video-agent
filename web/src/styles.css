@@ -138,3 +138,4 @@ h3 { margin: 0 0 8px; font-size: 15px; }
 }
 .hq-status { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 14px; }
 .hq-status strong { font-size: 15px; }
+.version { float: right; font-size: 11px; font-weight: 500; color: var(--muted); margin-top: 3px; }

@@ -1,6 +1,6 @@
 // Minimal service worker: caches the app shell so the PWA opens fast and installs on phones.
 // API calls and media always go to the network.
-const CACHE = "agent-editor-v1";
+const CACHE = "agent-editor-v2";
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(["/", "/manifest.webmanifest", "/icon.svg"])));
   self.skipWaiting();

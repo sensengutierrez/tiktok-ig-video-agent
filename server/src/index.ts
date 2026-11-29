@@ -31,7 +31,7 @@ export const app = express();
 app.use(express.json());
 
 app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, claude: config.hasClaude, captions: Boolean(config.whisperBin && config.whisperModel) });
+  res.json({ ok: true, version: config.version, claude: config.hasClaude, captions: Boolean(config.whisperBin && config.whisperModel) });
 });
 
 app.get("/api/music", async (_req, res) => res.json(await listTracks()));
@@ -101,8 +101,18 @@ app.use("/media", express.static(config.dataDir, { fallthrough: false }));
 // Serve the built web app (PWA) in production.
 const webDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../web/dist");
 if (fs.existsSync(webDist)) {
-  app.use(express.static(webDist));
-  app.get(/^(?!\/api|\/media).*/, (_req, res) => res.sendFile(path.join(webDist, "index.html")));
+  // index.html must never be cached, so a new deploy shows up on the next reload.
+  app.use(
+    express.static(webDist, {
+      setHeaders: (res, file) => {
+        if (file.endsWith(".html") || file.endsWith("sw.js")) res.setHeader("Cache-Control", "no-cache");
+      },
+    }),
+  );
+  app.get(/^(?!\/api|\/media).*/, (_req, res) => {
+    res.setHeader("Cache-Control", "no-cache");
+    res.sendFile(path.join(webDist, "index.html"));
+  });
 }
 
 if (process.env.NODE_ENV !== "test") {
