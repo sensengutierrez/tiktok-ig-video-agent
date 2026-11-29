@@ -9,6 +9,7 @@ export interface AgentTask {
   summary?: string;
   metrics?: Record<string, string | number>;
   output?: string;
+  progress?: number;
   logs: string[];
   error?: string;
 }
@@ -20,6 +21,7 @@ export interface Job {
   status: "queued" | "running" | "done" | "failed";
   tasks: AgentTask[];
   finalOutput?: string;
+  thumb?: string;
   report?: { caption: string; hashtags: string[]; summary: string; generatedBy: "claude" | "rules" };
 }
 export interface Options {
@@ -28,4 +30,9 @@ export interface Options {
   removeSilence: boolean;
   captions: boolean;
   music: string;
+  muteOriginal: boolean;
+  transition: Transition;
+  rotate: Rotation;
 }
+export type Transition = "mix" | "zoom" | "flash" | "whip" | "glitch" | "fade";
+export type Rotation = 0 | 90 | 180 | 270;

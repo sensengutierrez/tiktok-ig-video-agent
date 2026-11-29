@@ -37,6 +37,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.rotate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -71,6 +78,9 @@ fun UploadScreen(server: String, preselected: List<Uri>, onConsumed: () -> Unit,
     var music by remember { mutableStateOf("") }
     var tracks by remember { mutableStateOf<List<String>>(emptyList()) }
     var combine by remember { mutableStateOf(false) }
+    var muteOriginal by remember { mutableStateOf(false) }
+    var transition by remember { mutableStateOf("mix") }
+    val turns = remember { mutableStateMapOf<Uri, Int>() }
 
     LaunchedEffect(preselected) {
         if (preselected.isNotEmpty()) {
@@ -109,9 +119,25 @@ fun UploadScreen(server: String, preselected: List<Uri>, onConsumed: () -> Unit,
             } else {
                 Column {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        picked.forEach { uri ->
+                        picked.forEachIndexed { index, uri ->
                             Box(Modifier.size(100.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black)) {
-                                AsyncImage(model = uri, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                                AsyncImage(
+                                    model = uri, contentDescription = null, contentScale = ContentScale.Crop,
+                                    modifier = Modifier.matchParentSize().rotate((turns[uri] ?: 0).toFloat()),
+                                )
+                                Box(
+                                    Modifier.align(Alignment.TopStart).padding(4.dp).size(26.dp).clip(CircleShape)
+                                        .background(if ((turns[uri] ?: 0) != 0) Pink else Color.Black.copy(alpha = 0.65f))
+                                        .clickable { turns[uri] = ((turns[uri] ?: 0) + 90) % 360 },
+                                    contentAlignment = Alignment.Center,
+                                ) { Text("⟳", color = Color.White) }
+                                if (together) {
+                                    Text(
+                                        "${index + 1}", color = Color.White, fontSize = 12.sp,
+                                        modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp).clip(CircleShape).background(Pink)
+                                            .padding(horizontal = 7.dp, vertical = 1.dp),
+                                    )
+                                }
                                 Box(
                                     Modifier.align(Alignment.TopEnd).padding(4.dp).size(26.dp).clip(CircleShape)
                                         .background(Color.Black.copy(alpha = 0.65f)).clickable { picked.remove(uri) },
@@ -125,7 +151,10 @@ fun UploadScreen(server: String, preselected: List<Uri>, onConsumed: () -> Unit,
                             contentAlignment = Alignment.Center,
                         ) { Text("＋", color = Pink, fontSize = 32.sp) }
                     }
-                    Text("${picked.size} file", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                    Text(
+                        "${picked.size} file · Kusang inaayos ang ikot ng photos. Kung patagilid pa rin, i-tap ang ⟳.",
+                        color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp),
+                    )
                 }
             }
         }
@@ -138,7 +167,7 @@ fun UploadScreen(server: String, preselected: List<Uri>, onConsumed: () -> Unit,
                     }
                     Text(
                         if (together) "Gagawing isang video ang ${picked.size} files, sunod-sunod ayon sa pagkakapili. " +
-                            "Ang photos ay 3 segundo bawat isa na may slow zoom, may fade sa pagitan."
+                            "Ang photos ay 3 segundo bawat isa na may slow zoom, at may trending transitions sa bawat cut."
                         else "Bawat file ay may sariling edit.",
                         color = Muted, fontSize = 13.sp,
                     )
@@ -158,15 +187,27 @@ fun UploadScreen(server: String, preselected: List<Uri>, onConsumed: () -> Unit,
                         Choice(listOf("9:16" to "9:16 TikTok", "4:5" to "4:5 IG", "1:1" to "1:1"), photoAspect) { photoAspect = it }
                     }
                     Choice(listOf("blur" to "Blur background", "crop" to "Crop to fill"), fit) { fit = it }
+                    if (together) {
+                        Label("Transition")
+                        Choice(
+                            listOf(
+                                "mix" to "✨ Mix", "zoom" to "💥 Zoom punch", "flash" to "⚡ Flash",
+                                "whip" to "💨 Whip pan", "glitch" to "📺 Glitch", "fade" to "🌙 Fade",
+                            ),
+                            transition,
+                        ) { transition = it }
+                    }
                     if (hasVideo && !together) {
                         Toggle("✂️ Tanggalin ang dead air", removeSilence) { removeSilence = it }
                         Toggle("💬 Lagyan ng subtitles", captions) { captions = it }
                     }
                     if (hasVideo || together) {
-                        if (tracks.isNotEmpty()) {
-                            Label("🎵 Background music")
-                            Choice(listOf("" to "Wala") + tracks.map { it to it.substringBeforeLast('.') }, music) { music = it }
-                        }
+                        Toggle("🔇 Tanggalin ang original na sound", muteOriginal) { muteOriginal = it }
+                        Label("🎵 Background music")
+                        MusicPicker(server, tracks, music, onChange = { music = it }, onAdded = { t ->
+                            if (t !in tracks) tracks = tracks + t
+                            music = t
+                        })
                     }
                 }
             }
@@ -176,14 +217,17 @@ fun UploadScreen(server: String, preselected: List<Uri>, onConsumed: () -> Unit,
                         if (together) {
                             val opts = JSONObject().put("aspect", videoAspect).put("fit", fit)
                                 .put("removeSilence", false).put("captions", false).put("music", music)
-                            MontageWorker.enqueue(ctx, picked.toList(), opts)
+                                .put("muteOriginal", muteOriginal).put("transition", transition)
+                            MontageWorker.enqueue(ctx, picked.toList(), opts, rotations = picked.map { turns[it] ?: 0 })
                         } else picked.forEach { uri ->
                             val opts = JSONObject()
                                 .put("aspect", if (isImage(ctx, uri)) photoAspect else videoAspect)
                                 .put("fit", fit).put("removeSilence", removeSilence).put("captions", captions).put("music", music)
+                                .put("muteOriginal", muteOriginal).put("rotate", turns[uri] ?: 0)
                             UploadWorker.enqueue(ctx, uri, opts)
                         }
                         picked.clear()
+                        turns.clear()
                     },
                     modifier = Modifier.fillMaxWidth().height(54.dp),
                     shape = RoundedCornerShape(14.dp),
@@ -257,8 +301,12 @@ private fun UploadRow(w: WorkInfo, onOpenJob: (String) -> Unit) {
                 val group = w.tags.firstOrNull { it.startsWith("group:") }?.removePrefix("group:")
                 val uris = w.tags.firstOrNull { it.startsWith("uris:") }?.removePrefix("uris:")?.let { org.json.JSONArray(it) }
                 val opts = w.tags.firstOrNull { it.startsWith("opts:") }?.removePrefix("opts:") ?: "{}"
+                val rots = w.tags.firstOrNull { it.startsWith("rots:") }?.removePrefix("rots:")?.let { org.json.JSONArray(it) }
                 if (group != null && uris != null) {
-                    MontageWorker.enqueue(ctx, (0 until uris.length()).map { Uri.parse(uris.getString(it)) }, JSONObject(opts), group)
+                    MontageWorker.enqueue(
+                        ctx, (0 until uris.length()).map { Uri.parse(uris.getString(it)) }, JSONObject(opts), group,
+                        rots?.let { r -> (0 until r.length()).map { r.getInt(it) } } ?: emptyList(),
+                    )
                 }
             }) { Text("Ulitin", color = Cyan) }
             partOfMontage && w.state.isFinished -> {}
@@ -305,3 +353,84 @@ fun Toggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
     }
 }
 
+
+/** "budots-bounce_128bpm.mp3" or "mine/My Song.mp3" -> "Budots Bounce" / "My Song" */
+fun trackTitle(name: String): String =
+    name.removePrefix("mine/").substringBeforeLast('.')
+        .replace(Regex("[_ ]*\\d{2,3}\\s*bpm", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("[-_]+"), " ")
+        .split(' ').filter { it.isNotEmpty() }.joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+
+private fun bpmOf(name: String) = Regex("(\\d{2,3})\\s*bpm", RegexOption.IGNORE_CASE).find(name)?.groupValues?.get(1)
+
+/** Pick background music: listen first, or add your own from the phone. */
+@Composable
+private fun MusicPicker(server: String, tracks: List<String>, value: String, onChange: (String) -> Unit, onAdded: (String) -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var playing by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("") }
+    val player = remember { arrayOfNulls<android.media.MediaPlayer>(1) }
+    DisposableEffect(Unit) { onDispose { player[0]?.release(); player[0] = null } }
+    fun play(t: String) {
+        player[0]?.release()
+        player[0] = null
+        if (playing == t) { playing = ""; return }
+        playing = t
+        player[0] = android.media.MediaPlayer().apply {
+            setDataSource(server + "/api/music/play?name=" + java.net.URLEncoder.encode(t, "UTF-8").replace("+", "%20"))
+            setOnPreparedListener { it.start() }
+            setOnCompletionListener { playing = "" }
+            setOnErrorListener { _, _, _ -> playing = ""; true }
+            prepareAsync()
+        }
+    }
+    val pickAudio = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        status = "Ina-upload ang music..."
+        scope.launch {
+            try {
+                val name = UploadWorker.displayName(ctx, uri)
+                val bytes = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }
+                if (bytes.size > 25 * 1024 * 1024) throw IllegalArgumentException("Hanggang 25 MB lang ang music")
+                onAdded(Api.uploadMusic(server, name, bytes))
+                status = ""
+            } catch (e: Exception) {
+                status = e.message ?: "Hindi na-upload"
+            }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        TrackRow("Walang music", null, value == "", null, onClick = { onChange("") })
+        tracks.forEach { t ->
+            val sub = if (t.startsWith("mine/")) "Sarili mong music" else bpmOf(t)?.let { "$it BPM · sabay sa beat ang cuts" }
+            TrackRow(trackTitle(t), sub, value == t, playing == t, onPlay = { play(t) }, onClick = { onChange(t) })
+        }
+        Box(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, Line, RoundedCornerShape(12.dp))
+                .clickable { pickAudio.launch("audio/*") }.padding(12.dp),
+            contentAlignment = Alignment.Center,
+        ) { Text("＋ Sariling music mula sa phone", color = Cyan, fontWeight = FontWeight.Bold) }
+        if (status.isNotEmpty()) Text(status, color = Muted, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun TrackRow(title: String, sub: String?, selected: Boolean, playing: Boolean?, onPlay: () -> Unit = {}, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .background(if (selected) Pink.copy(alpha = 0.15f) else Color.Transparent)
+            .border(1.dp, if (selected) Pink else Line, RoundedCornerShape(12.dp)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (playing != null) {
+            Box(Modifier.size(46.dp).background(Color.White.copy(alpha = 0.06f)).clickable(onClick = onPlay), contentAlignment = Alignment.Center) {
+                Text(if (playing) "⏸" else "▶", color = Color.White)
+            }
+        }
+        Column(Modifier.weight(1f).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(title, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            if (sub != null) Text(sub, color = Muted, fontSize = 11.sp)
+        }
+    }
+}

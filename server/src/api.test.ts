@@ -122,3 +122,22 @@ test("montage: hold finished uploads, then join them into one job", async () => 
   assert.equal(final.status, "done");
   assert.match(final.finalOutput, /02-montage\.mp4$/);
 });
+
+test("own music: upload it, see it in the list, play it", async () => {
+  const fsP = await import("node:fs/promises");
+  const { ffmpeg } = await import("./ffmpeg.js");
+  const f = path.join(tmp, "song.mp3");
+  await ffmpeg(["-f", "lavfi", "-i", "sine=frequency=330:duration=2", f]);
+  const body = await fsP.readFile(f);
+  assert.equal((await fetch(`${base}/api/music/notes.txt`, { method: "PUT", body })).status, 400);
+  const r = await fetch(`${base}/api/music/${encodeURIComponent("My Song.mp3")}`, { method: "PUT", body });
+  assert.equal(r.status, 201);
+  const { track } = (await r.json()) as { track: string };
+  assert.equal(track, "mine/My Song.mp3");
+  const list = (await (await fetch(base + "/api/music")).json()) as string[];
+  assert.ok(list.includes(track));
+  const play = await fetch(`${base}/api/music/play?name=${encodeURIComponent(track)}`);
+  assert.equal(play.status, 200);
+  assert.equal((await play.arrayBuffer()).byteLength, body.length);
+  assert.equal((await fetch(`${base}/api/music/play?name=../../etc/passwd`)).status, 404);
+});

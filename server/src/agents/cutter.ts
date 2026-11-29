@@ -71,7 +71,7 @@ export const cutter: Agent = {
       "-vf", `select='${expr}',setpts=N/FRAME_RATE/TB`,
       "-af", `aselect='${expr}',asetpts=N/SR/TB`,
       ...ENCODE, out,
-    ]);
+    ], { duration: kept, onProgress: ctx.progress });
     return {
       status: "done",
       outputPath: out,

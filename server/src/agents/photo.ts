@@ -13,12 +13,16 @@ export async function enhancePhoto(
   input: string, out: string, w: number, h: number, fit: "blur" | "crop",
   /** Plain baseline JPEG: ffmpeg can't read mozjpeg's output. */
   forVideo = false,
+  /** Extra clockwise turn chosen by hand, after the photo's own orientation is applied. */
+  turn = 0,
 ): Promise<void> {
   // Shrink big phone photos (12–50 MP) once, then do everything on the small copy.
-  const src = await sharp(input, { limitInputPixels: 120_000_000 })
+  // .rotate() with no angle stands the photo up the way the camera saw it (EXIF orientation).
+  let src = await sharp(input, { limitInputPixels: 120_000_000 })
     .rotate()
     .resize(w * 2, h * 2, { fit: "inside", withoutEnlargement: true })
     .toBuffer();
+  if (turn) src = await sharp(src).rotate(turn).toBuffer();
   let img = sharp(src);
   if (fit === "crop") {
     img = img.resize(w, h, { fit: "cover", position: sharp.strategy.attention });
@@ -55,9 +59,10 @@ export const photo: Agent = {
       const sh = Math.round((h * MONTAGE_PHOTO_SCALE) / 2) * 2;
       for (const { it, i } of photos) {
         const out = path.join(ctx.workDir, `photo-${String(i).padStart(2, "0")}.jpg`);
-        await enhancePhoto(path.join(config.dataDir, it.path), out, sw, sh, fit, true);
+        await enhancePhoto(path.join(config.dataDir, it.path), out, sw, sh, fit, true, it.rotate ?? 0);
         prepared[i] = out;
         ctx.log(`Na-enhance: ${it.name}`);
+        ctx.progress((photos.findIndex((x) => x.i === i) + 1) / photos.length);
       }
       ctx.shared.preparedPhotos = prepared;
       return {
@@ -69,11 +74,12 @@ export const photo: Agent = {
 
     const meta = await sharp(ctx.inputPath).metadata();
     const out = path.join(ctx.workDir, "01-photo.jpg");
-    await enhancePhoto(ctx.inputPath, out, w, h, fit);
+    await enhancePhoto(ctx.inputPath, out, w, h, fit, false, ctx.job.options.rotate);
+    const turned = ctx.job.options.rotate ? `, inikot ng ${ctx.job.options.rotate}°` : "";
     return {
       status: "done",
       outputPath: out,
-      summary: `Na-enhance (auto-levels, +saturation, sharpen) at ginawang ${w}x${h}.`,
+      summary: `Na-enhance (auto-levels, +saturation, sharpen) at ginawang ${w}x${h}${turned}.`,
       metrics: { from: `${meta.width}x${meta.height}`, to: `${w}x${h}` },
     };
   },

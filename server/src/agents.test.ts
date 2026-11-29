@@ -105,8 +105,11 @@ test("montage joins videos and photos into one 9:16 video with music", async () 
     await ffmpeg(["-f", "lavfi", "-i", "sine=frequency=220:duration=3", path.join(tmp, "music", "chill.mp3")]);
   }
   const rel = (p: string) => path.relative(tmp, p);
-  const job = makeJob("mon1", "montage", v1, "chill.mp3") as any;
+  // A 100 BPM track: photos become 6 beats (3.6s), the 2s clip is cut to 3 beats (1.8s).
+  fs.copyFileSync(path.join(tmp, "music", "chill.mp3"), path.join(tmp, "music", "beat_100bpm.mp3"));
+  const job = makeJob("mon1", "montage", v1, "beat_100bpm.mp3") as any;
   job.options.aspect = "9:16";
+  job.options.transition = "mix";
   job.inputs = [
     { kind: "video", path: rel(v1), name: "a.mp4" },
     { kind: "photo", path: rel(p1), name: "b.jpg" },
@@ -122,8 +125,67 @@ test("montage joins videos and photos into one 9:16 video with music", async () 
   assert.equal(info.width, 1080);
   assert.equal(info.height, 1920);
   assert.ok(info.hasAudio);
-  // 2s + 3s + 1.5s + 3s
-  assert.ok(Math.abs(info.duration - 9.5) < 0.4, `expected ~9.5s, got ${info.duration}s`);
+  // 1.8s + 3.6s + 1.5s (too short to trim) + 3.6s
+  assert.ok(Math.abs(info.duration - 10.5) < 0.4, `expected ~10.5s, got ${info.duration}s`);
+  assert.equal(job.tasks.find((t: any) => t.agent === "formatter").metrics.bpm, 100);
   assert.match(job.report.caption, /moments/);
   assert.ok(!fs.readdirSync(dir).some((f) => f.startsWith("piece-")), "pieces are cleaned up");
+});
+
+test("photo turns: camera orientation (EXIF) and a turn chosen by hand", async () => {
+  const sharp = (await import("sharp")).default;
+  const half = (w: number, h: number) =>
+    sharp({ create: { width: w, height: h, channels: 3, background: "#0000ff" } })
+      .composite([{ input: { create: { width: w / 2, height: h, channels: 3, background: "#ff0000" } }, left: 0, top: 0 }]);
+  const topPixel = async (file: string) => {
+    const { data } = await sharp(file).extract({ left: 540, top: 20, width: 1, height: 1 }).raw().toBuffer({ resolveWithObject: true });
+    return data[0] > data[2] + 80 ? "red" : data[2] > data[0] + 80 ? "blue" : `${data[0]},${data[2]}`;
+  };
+  // Left half red. Turned a quarter clockwise, red ends up on top.
+  for (const [id, prep, rotate] of [
+    ["rot-hand", (f: string) => half(1600, 900).jpeg().toFile(f), 90],
+    ["rot-exif", (f: string) => half(1600, 900).jpeg().withMetadata({ orientation: 6 }).toFile(f), 0],
+  ] as const) {
+    const dir = jobDir(id);
+    fs.mkdirSync(dir, { recursive: true });
+    const input = path.join(dir, "input.jpg");
+    await prep(input);
+    const job = makeJob(id, "photo", input) as any;
+    job.options.fit = "crop";
+    job.options.rotate = rotate;
+    await runPipeline(job);
+    assert.equal(job.status, "done", job.tasks[0].error);
+    assert.equal(await topPixel(path.join(tmp, job.finalOutput.replace("/media/", ""))), "red", id);
+    assert.match(job.thumb, /thumb-\d+\.jpg$/);
+  }
+});
+
+test("original sound off: no music means a silent video, with music means music only", async () => {
+  const dir = jobDir("mute1");
+  fs.mkdirSync(dir, { recursive: true });
+  const input = path.join(dir, "input.mp4");
+  await ffmpeg([
+    "-f", "lavfi", "-i", "testsrc=size=640x360:rate=30:duration=2",
+    "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+    "-c:v", "libx264", "-c:a", "aac", "-shortest", input,
+  ]);
+  const job = makeJob("mute1", "video", input) as any;
+  job.options.removeSilence = false;
+  job.options.muteOriginal = true;
+  await runPipeline(job);
+  const byId = Object.fromEntries(job.tasks.map((t: any) => [t.agent, t]));
+  assert.equal(byId.music.status, "done", byId.music.error);
+  const info = await probe(path.join(tmp, job.finalOutput.replace("/media/", "")));
+  assert.equal(info.hasAudio, false);
+});
+
+test("beat sync: photo time and video cuts land on the beat", async () => {
+  const { photoSeconds, onBeat, transitionFor } = await import("./agents/montage.js");
+  const { bpmOf, trackTitle } = await import("./agents/music.js");
+  assert.equal(photoSeconds(null), 3);
+  assert.ok(Math.abs(photoSeconds(100) - 3.6) < 1e-9);
+  assert.ok(Math.abs(onBeat(2.0, 100) - 1.8) < 1e-9);
+  assert.equal(bpmOf("budots-bounce_128bpm.mp3"), 128);
+  assert.equal(trackTitle("budots-bounce_128bpm.mp3"), "Budots Bounce");
+  assert.deepEqual([0, 1, 2, 3, 4].map((i) => transitionFor("mix", i)), ["zoom", "flash", "whip", "glitch", "zoom"]);
 });

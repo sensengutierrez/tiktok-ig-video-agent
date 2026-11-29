@@ -43,6 +43,7 @@ data class Job(
     val tasks: List<AgentTask>,
     val finalOutput: String?,
     val report: Report?,
+    val thumb: String? = null,
 ) {
     val busy get() = status == "queued" || status == "running"
 }
@@ -71,6 +72,7 @@ private fun parseJob(o: JSONObject) = Job(
         )
     },
     finalOutput = o.str("finalOutput"),
+    thumb = o.str("thumb"),
     report = o.optJSONObject("report")?.let { r ->
         Report(
             caption = r.optString("caption"),
@@ -154,6 +156,12 @@ object Api {
     suspend fun music(server: String): List<String> = withContext(Dispatchers.IO) {
         val a = JSONArray(Http.get("$server/api/music"))
         (0 until a.length()).map { a.getString(it) }
+    }
+
+    /** Add your own music. Returns the track name to use as the "music" option. */
+    suspend fun uploadMusic(server: String, name: String, bytes: ByteArray): String = withContext(Dispatchers.IO) {
+        val enc = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+        JSONObject(Http.send("$server/api/music/$enc", "PUT", bytes, "application/octet-stream")).getString("track")
     }
 
     suspend fun deploy(server: String, key: String): Unit = withContext(Dispatchers.IO) {

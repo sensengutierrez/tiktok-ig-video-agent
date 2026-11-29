@@ -27,7 +27,7 @@ export function HQPage({ visible, embed = false }: { visible: boolean; embed?: b
 
   return (
     <div className={`hq-full${embed ? " embed" : ""}`}>
-      <HQ tasks={active?.tasks ?? []} active={Boolean(active)} full visible={visible} />
+      <HQ tasks={active?.tasks ?? []} active={Boolean(active)} full visible={visible} preview={active?.thumb} jobName={active?.originalName} />
       <a className="hq-status-card" href={embed ? undefined : active ? `#/job/${active.id}` : "#/jobs"}>
         <strong>{active ? `Ine-edit: ${active.originalName}` : "Walang ginagawa ang crew"}</strong>
         <small>
