@@ -61,13 +61,18 @@ The app also shows a banner when GitHub `main` is newer than what's live.
 
 ## Android app (APK)
 
-`android-app/` is a Capacitor wrapper that opens the live site full screen. GitHub Actions builds it on every change to `android-app/` and publishes it at:
+`android/` is a native Android app (Kotlin + Jetpack Compose):
+- **Upload**: system photo picker with multi-select (up to 50), uploads run in the background (WorkManager) in 4 MB pieces with a progress notification, and resume after a dropped signal or restart. "Share" from the gallery into the app works too.
+- **Reports / job detail**: agent tasks, video player, save to gallery (Movies/AgentEditor, Pictures/AgentEditor), share straight to TikTok/IG, copy caption.
+- **HQ**: the 3D office (the web HQ in `?embed=1` mode).
+- **Settings**: Deploy button, server URL, check for update.
+- **Auto-update**: on start the app reads `version.json` from the `apk-latest` release and offers to download and install a newer build.
+
+GitHub Actions builds it on every change to `android/` and publishes:
 
 https://github.com/sensengutierrez/tiktok-ig-video-agent/releases/download/apk-latest/agent-editor.apk
 
-Install: open that link on the phone, download, tap the file, allow "Install unknown apps" for your browser, then Install. Because the app loads the live site, web updates show up in the app without reinstalling.
-
-The APK is signed with the repo's `android-app/debug.keystore` (a debug key, not secret), so a new build installs over an old one.
+It is signed with `android/signing.keystore` (a shared debug key, not secret) and keeps the old app id, so it installs over the old web-wrapper app and every new build updates the installed one.
 
 ## Test
 
