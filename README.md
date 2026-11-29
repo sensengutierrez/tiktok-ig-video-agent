@@ -45,6 +45,12 @@ To install on your phone, open the site over HTTPS (deploy it, or use a tunnel s
 - **Subtitles**: build [whisper.cpp](https://github.com/ggerganov/whisper.cpp), download a model, then set `WHISPER_BIN` (path to `whisper-cli`) and `WHISPER_MODEL` (path to e.g. `ggml-base.bin`). Without them the Captioner is skipped and says why.
 - **Music**: put royalty-free `.mp3`/`.m4a` files in `MUSIC_DIR` (default `./music`). They show up in the app's music picker.
 
+## Deploy (para magamit sa phone)
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/sensengutierrez/tiktok-ig-video-agent)
+
+Uses the `Dockerfile` (Node 22 + ffmpeg) and `render.yaml`. The free plan sleeps when idle and its disk resets on redeploy, so download your edited files.
+
 ## Test
 
 ```bash
