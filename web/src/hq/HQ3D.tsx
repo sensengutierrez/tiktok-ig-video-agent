@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { AgentTask } from "../types";
 import { ACTIVITY_LABEL, CONVOS, CREW, lineFor, pick, placeCrew, type AgentId, type Placement } from "./crew";
+import { animate } from "./animate";
 import { buildCharacter, buildOffice, SLOTS, type CharacterRig } from "./office";
 
 type View = "3d" | "top";
@@ -17,6 +18,7 @@ interface Agent {
   pos: THREE.Vector3;
   heading: number;
   phase: number;
+  stride: number;
 }
 
 /**
@@ -87,12 +89,12 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
 
     const agents = {} as Record<AgentId, Agent>;
     CREW.forEach((c, i) => {
-      const rig = buildCharacter(c.color);
+      const rig = buildCharacter(c.color, i);
       const p = placesRef.current[c.id];
       const slot = SLOTS[p.slot][p.index % SLOTS[p.slot].length];
       rig.group.position.copy(slot.pos);
       scene.add(rig.group);
-      agents[c.id] = { rig, pos: slot.pos.clone(), heading: 0, phase: i * 1.3 };
+      agents[c.id] = { rig, pos: slot.pos.clone(), heading: 0, phase: i * 1.3, stride: 0 };
     });
 
     // Fit the whole office into the stage, the same way every time:
@@ -160,7 +162,23 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
       const dt = Math.min(clock.getDelta(), 0.05);
       const t = clock.elapsedTime;
       const p = placesRef.current;
-      const tennis: Agent[] = [];
+
+      // Tennis players who are both on court rally.
+      const onCourt = CREW.filter((c) => {
+        const pl = p[c.id];
+        return pl.activity === "tennis" && agents[c.id].pos.distanceTo(SLOTS.tennis[pl.index % 2].pos) < 0.1;
+      }).map((c) => agents[c.id]);
+      const rally = onCourt.length === 2;
+      const period = 1.8;
+      const k = (t % period) / period;
+      const going = k < 0.5;
+      const u = going ? k * 2 : (k - 0.5) * 2;
+      const [from, to] = going ? [onCourt[0], onCourt[1]] : [onCourt[1], onCourt[0]];
+      office.ball.visible = rally;
+      if (rally) {
+        office.ball.position.lerpVectors(from.rig.group.position, to.rig.group.position, u);
+        office.ball.position.y = 0.9 + Math.sin(u * Math.PI) * 1.6;
+      }
 
       for (const c of CREW) {
         const a = agents[c.id];
@@ -173,7 +191,10 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
 
         let face: number;
         if (walking) {
-          a.pos.addScaledVector(toTarget.normalize(), Math.min(dist, 3.2 * dt));
+          const step = Math.min(dist, 2.2 * dt);
+          a.pos.addScaledVector(toTarget.normalize(), step);
+          // One full stride (two steps) every ~1.3 m keeps the feet from sliding.
+          a.stride += (step / 0.65) * Math.PI;
           face = Math.atan2(toTarget.x, toTarget.z);
         } else {
           a.pos.copy(slot.pos);
@@ -182,64 +203,23 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
         // Turn smoothly toward where they're going or looking.
         let diff = face - a.heading;
         diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-        a.heading += diff * Math.min(1, dt * 8);
+        a.heading += diff * Math.min(1, dt * 6);
         rig.group.position.copy(a.pos);
         rig.group.rotation.y = a.heading;
 
-        rig.racket.visible = !walking && pl.activity === "tennis";
-        rig.dumbbell.visible = !walking && pl.activity === "workout";
-        rig.mug.visible = !walking && (pl.activity === "coffee" || pl.activity === "done");
-        rig.body.position.y = 0;
-        rig.body.scale.y = 1;
-        rig.body.rotation.z = 0;
-        rig.armR.rotation.set(0, 0, 0);
-        rig.armL.rotation.set(0, 0, 0);
-        const ph = t * 1 + a.phase;
-
-        if (walking) {
-          rig.body.position.y = Math.abs(Math.sin(ph * 12)) * 0.08;
-          rig.armR.rotation.x = Math.sin(ph * 12) * 0.6;
-          rig.armL.rotation.x = -Math.sin(ph * 12) * 0.6;
-        } else if (pl.activity === "working") {
-          rig.body.position.y = Math.abs(Math.sin(ph * 6)) * 0.03;
-          rig.armR.rotation.x = -1.1 + Math.sin(ph * 22) * 0.15;
-          rig.armL.rotation.x = -1.1 + Math.cos(ph * 22) * 0.15;
-        } else if (pl.activity === "waiting") {
-          rig.body.rotation.z = Math.sin(ph * 1.5) * 0.05;
-        } else if (pl.activity === "tennis") {
-          tennis.push(a);
-        } else if (pl.activity === "workout") {
-          const s = (Math.sin(ph * 4) + 1) / 2;
-          rig.body.position.y = -s * 0.18;
-          rig.body.scale.y = 1 - s * 0.06;
-          rig.armR.rotation.x = -s * 2.4;
-          rig.armL.rotation.x = -s * 2.4;
-        } else {
-          rig.body.rotation.z = Math.sin(ph * 1.2) * 0.04;
-          const sip = Math.max(0, Math.sin(ph * 0.9)) > 0.85;
-          rig.armR.rotation.x = sip ? -1.9 : -0.5;
-        }
+        const playing = rally && onCourt.includes(a);
+        // Shuffle sideways to meet the ball.
+        if (playing) rig.group.position.z = a.pos.z + Math.sin(t * 1.7 + a.phase) * 0.6;
+        animate(rig, {
+          activity: pl.activity,
+          walking,
+          stride: a.stride,
+          t,
+          seed: a.phase,
+          swing: playing && ((a === from && u < 0.15) || (a === to && u > 0.85)),
+        });
 
         office.screens[c.id].emissiveIntensity = pl.activity === "working" && !walking ? 0.9 + Math.sin(t * 8) * 0.15 : 0;
-      }
-
-      // Tennis rally: ball flies between the two players, each swings when it arrives.
-      const rally = tennis.length === 2 && tennis.every((a) => a.pos.distanceTo(tennis[0] === a ? SLOTS.tennis[0].pos : SLOTS.tennis[1].pos) < 0.1);
-      office.ball.visible = rally;
-      if (rally) {
-        const period = 1.6;
-        const k = (t % period) / period;
-        const going = k < 0.5;
-        const u = going ? k * 2 : (k - 0.5) * 2;
-        const [from, to] = going ? [tennis[0], tennis[1]] : [tennis[1], tennis[0]];
-        office.ball.position.lerpVectors(from.pos, to.pos, u);
-        office.ball.position.y = 0.9 + Math.sin(u * Math.PI) * 1.6;
-        for (const a of tennis) {
-          const hitter = (a === from && u < 0.15) || (a === to && u > 0.85);
-          a.rig.armR.rotation.x = hitter ? -1.6 : -0.4;
-          a.rig.body.position.y = Math.abs(Math.sin(t * 5 + a.phase)) * 0.06;
-          a.rig.group.position.z = a.pos.z + Math.sin(t * 2 + a.phase) * 0.6;
-        }
       }
 
       controls.update();

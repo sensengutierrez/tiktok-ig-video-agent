@@ -51,6 +51,14 @@ To install on your phone, open the site over HTTPS (deploy it, or use a tunnel s
 
 Uses the `Dockerfile` (Node 22 + ffmpeg) and `render.yaml`. The free plan sleeps when idle and its disk resets on redeploy, so download your edited files.
 
+**Deploy button.** Settings tab → "Deploy latest update" calls Render's Deploy Hook. One-time setup in Render → your service:
+1. Settings → Deploy Hook → copy the URL.
+2. Environment → add `RENDER_DEPLOY_HOOK_URL` (that URL) and `ADMIN_KEY` (any PIN you choose). Save.
+
+The app also shows a banner when GitHub `main` is newer than what's live.
+
+**Uploads.** Files go up in 4 MB pieces (`POST /api/uploads`, `PUT /api/uploads/:id/chunks/:n`, `POST /api/uploads/:id/complete`). A failed piece is retried, so a weak signal slows an upload down instead of hanging it. You can pick many files at once; jobs run one at a time on the server.
+
 ## Android app (APK)
 
 `android-app/` is a Capacitor wrapper that opens the live site full screen. GitHub Actions builds it on every change to `android-app/` and publishes it at:

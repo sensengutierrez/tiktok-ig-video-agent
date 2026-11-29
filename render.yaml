@@ -9,3 +9,8 @@ services:
     envVars:
       - key: ANTHROPIC_API_KEY
         sync: false
+      # For the Deploy button in the app's Settings tab (both optional):
+      - key: ADMIN_KEY
+        sync: false
+      - key: RENDER_DEPLOY_HOOK_URL
+        sync: false

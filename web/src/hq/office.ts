@@ -159,77 +159,157 @@ export function buildOffice(): Office {
   return { root, screens, ball };
 }
 
+export interface Limb {
+  /** Shoulder or hip joint. */
+  root: THREE.Group;
+  /** Elbow or knee joint. */
+  mid: THREE.Group;
+  /** Hand or foot (end of the limb). */
+  end: THREE.Group;
+}
+
 export interface CharacterRig {
   group: THREE.Group;
-  body: THREE.Group;
-  armR: THREE.Group;
-  armL: THREE.Group;
+  /** Pelvis: everything hangs off this, so moving it up/down bobs or seats the body. */
+  hips: THREE.Group;
+  spine: THREE.Group;
+  head: THREE.Group;
+  eyes: THREE.Mesh[];
+  armL: Limb;
+  armR: Limb;
+  legL: Limb;
+  legR: Limb;
   racket: THREE.Object3D;
   dumbbell: THREE.Object3D;
   mug: THREE.Object3D;
 }
 
-export function buildCharacter(color: string): CharacterRig {
+/** Leg segment lengths; standing hip height = THIGH + SHIN + foot. */
+export const THIGH = 0.4;
+export const SHIN = 0.38;
+export const HIP_HEIGHT = THIGH + SHIN + 0.05;
+
+const SKIN = ["#f1c6a1", "#c98d63", "#e7b48e", "#a86f4b", "#f6d3b5", "#d39b74"];
+const HAIR = ["#2a1d17", "#5a3a22", "#141414", "#3b2a20", "#b5763c", "#1f1a2e"];
+const PANTS = ["#2d3550", "#3a3a44", "#4b5d7a", "#2e2e38", "#55606f", "#33415c"];
+
+/**
+ * A simple jointed person: hips → spine → neck/head, shoulders → elbows → hands, hips → knees → feet.
+ * Proportions are close to a real adult (about 7 heads tall) so poses like sitting and squatting look right.
+ * `look` (0..5) picks skin, hair and outfit so the crew don't look like clones.
+ */
+export function buildCharacter(color: string, look = 0): CharacterRig {
   const group = new THREE.Group();
-  const body = new THREE.Group();
-  group.add(body);
-  const shirt = mat(color);
-  const skin = mat("#f1c7a3");
-  const dark = mat("#2b2b3b");
-
-  const legs = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.3, 4, 8), dark);
-  legs.position.y = 0.35;
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 0.35, 4, 10), shirt);
-  torso.position.y = 0.85;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 12), skin);
-  head.position.y = 1.43;
-  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.31, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2.2), dark);
-  hair.position.y = 1.47;
-  hair.rotation.x = -0.25;
-  const eyeGeo = new THREE.SphereGeometry(0.04, 8, 6);
-  const eyeL = new THREE.Mesh(eyeGeo, dark);
-  eyeL.position.set(-0.1, 1.45, 0.27);
-  const eyeR = eyeL.clone();
-  eyeR.position.x = 0.1;
-  for (const m of [legs, torso, head, hair]) m.castShadow = true;
-  body.add(legs, torso, head, hair, eyeL, eyeR);
-
-  const arm = (side: 1 | -1) => {
-    const pivot = new THREE.Group();
-    pivot.position.set(0.36 * side, 1.05, 0);
-    const a = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.32, 4, 6), shirt);
-    a.position.y = -0.22;
-    a.castShadow = true;
-    pivot.add(a);
-    body.add(pivot);
-    return pivot;
+  const shirt = mat(color, { roughness: 0.9 });
+  const skin = mat(SKIN[look % SKIN.length], { roughness: 0.65 });
+  const hairM = mat(HAIR[look % HAIR.length], { roughness: 0.95 });
+  const pants = mat(PANTS[look % PANTS.length]);
+  const shoe = mat(look % 2 ? "#f4f4f4" : "#1d1d24");
+  const dark = mat("#1b1b24");
+  const add = (parent: THREE.Object3D, m: THREE.Mesh, x = 0, y = 0, z = 0) => {
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    parent.add(m);
+    return m;
   };
-  const armR = arm(1);
-  const armL = arm(-1);
+  const joint = (parent: THREE.Object3D, x: number, y: number, z = 0) => {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    parent.add(g);
+    return g;
+  };
 
+  const hips = joint(group, 0, HIP_HEIGHT);
+  add(hips, new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 0.12, 4, 10).rotateZ(Math.PI / 2), pants), 0, 0.02).scale.set(1, 1, 0.8);
+
+  // Legs: thigh, knee, shin, shoe.
+  const leg = (side: 1 | -1): Limb => {
+    const root = joint(hips, 0.1 * side, 0);
+    add(root, new THREE.Mesh(new THREE.CapsuleGeometry(0.085, THIGH - 0.1, 4, 8), pants), 0, -THIGH / 2);
+    const mid = joint(root, 0, -THIGH);
+    add(mid, new THREE.Mesh(new THREE.CapsuleGeometry(0.07, SHIN - 0.1, 4, 8), pants), 0, -SHIN / 2);
+    const end = joint(mid, 0, -SHIN);
+    add(end, new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, 0.26), shoe), 0, -0.02, 0.05);
+    return { root, mid, end };
+  };
+  const legL = leg(-1);
+  const legR = leg(1);
+
+  // Torso: wider at the shoulders, flatter front-to-back.
+  const spine = joint(hips, 0, 0.06);
+  const torso = add(spine, new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.15, 0.5, 14), shirt), 0, 0.25);
+  torso.scale.z = 0.62;
+  add(spine, new THREE.Mesh(new THREE.SphereGeometry(0.2, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), shirt), 0, 0.5).scale.set(1, 0.45, 0.62);
+  add(spine, new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.12, 8), skin), 0, 0.57);
+
+  // Head with face details and a hair style per person.
+  const head = joint(spine, 0, 0.62);
+  const skull = add(head, new THREE.Mesh(new THREE.SphereGeometry(0.155, 20, 16), skin), 0, 0.15);
+  skull.scale.set(0.92, 1.08, 1);
+  add(head, new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), skin), 0, 0.13, 0.15); // nose
+  for (const sx of [-1, 1]) add(head, new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), skin), 0.14 * sx, 0.14, 0); // ears
+  const eyes = [-1, 1].map((sx) => {
+    const e = add(head, new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), dark), 0.055 * sx, 0.17, 0.135);
+    e.castShadow = false;
+    return e;
+  });
+  for (const sx of [-1, 1]) {
+    const brow = add(head, new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.012, 0.02), hairM), 0.055 * sx, 0.215, 0.135);
+    brow.castShadow = false;
+  }
+  const cap = (r: number, theta: number) => new THREE.SphereGeometry(r, 18, 10, 0, Math.PI * 2, 0, theta);
+  const hairTop = add(head, new THREE.Mesh(cap(0.168, Math.PI / 2.1), hairM), 0, 0.17, -0.01);
+  hairTop.scale.set(0.95, 1.1, 1.05);
+  hairTop.rotation.x = -0.28;
+  switch (look % 6) {
+    case 0: // shoulder-length bob
+      add(head, new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.175, 0.2, 16, 1, true, Math.PI * 0.75, Math.PI * 1.5), hairM), 0, 0.08, -0.01);
+      break;
+    case 2: // ponytail
+      add(head, new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.16, 4, 8), hairM), 0, 0.08, -0.17).rotation.x = 0.4;
+      break;
+    case 3: // headphones (sound guy)
+      add(head, new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.018, 6, 20, Math.PI), dark), 0, 0.17, 0);
+      for (const sx of [-1, 1]) add(head, new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.04, 12).rotateZ(Math.PI / 2), dark), 0.165 * sx, 0.15, 0);
+      break;
+    case 4: // bun
+      add(head, new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 8), hairM), 0, 0.33, -0.06);
+      break;
+    case 5: // longer hair
+      add(head, new THREE.Mesh(new THREE.CapsuleGeometry(0.12, 0.2, 4, 10), hairM), 0, 0.02, -0.07).scale.set(1.2, 1, 0.6);
+      break;
+  }
+
+  // Arms: upper arm, elbow, forearm, hand.
+  const arm = (side: 1 | -1): Limb => {
+    const root = joint(spine, 0.235 * side, 0.46);
+    add(root, new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.2, 4, 8), shirt), 0, -0.14);
+    const mid = joint(root, 0, -0.29);
+    add(mid, new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.18, 4, 8), skin), 0, -0.12);
+    const end = joint(mid, 0, -0.27);
+    add(end, new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), skin), 0, -0.02).scale.set(0.8, 1, 0.9);
+    return { root, mid, end };
+  };
+  const armL = arm(-1);
+  const armR = arm(1);
+
+  // Props held in the right hand.
   const racket = new THREE.Group();
-  const frame = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.025, 6, 16), mat("#e9e9e9"));
-  frame.position.y = -0.62;
-  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.25), mat("#333"));
-  handle.position.y = -0.42;
-  racket.add(frame, handle);
-  armR.add(racket);
+  add(racket, new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.022, 0.22), mat("#333")), 0, -0.08);
+  const frame = add(racket, new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.018, 6, 18), mat("#e9e9e9")), 0, -0.32);
+  frame.scale.y = 1.25;
+  armR.end.add(racket);
 
   const dumbbell = new THREE.Group();
-  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.4), mat("#bbb"));
-  bar.rotation.z = Math.PI / 2;
-  const w1 = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.08, 10), mat("#444"));
-  w1.rotation.z = Math.PI / 2;
-  w1.position.x = 0.18;
-  const w2 = w1.clone();
-  w2.position.x = -0.18;
-  dumbbell.add(bar, w1, w2);
-  dumbbell.position.y = -0.45;
-  armR.add(dumbbell);
+  add(dumbbell, new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.3).rotateZ(Math.PI / 2), mat("#bbb")));
+  for (const sx of [-1, 1]) add(dumbbell, new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.06, 10).rotateZ(Math.PI / 2), mat("#444")), 0.13 * sx);
+  dumbbell.position.y = -0.04;
+  armR.end.add(dumbbell);
 
-  const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.06, 0.14, 10), mat("#ffffff"));
-  mug.position.set(0, -0.45, 0.06);
-  armR.add(mug);
+  const mug = new THREE.Group();
+  add(mug, new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.045, 0.1, 12), mat("#ffffff")), 0, 0.02, 0.05);
+  add(mug, new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.01, 6, 10), mat("#ffffff")), 0.055, 0.02, 0.05).rotation.y = Math.PI / 2;
+  armR.end.add(mug);
 
-  return { group, body, armR, armL, racket, dumbbell, mug };
+  return { group, hips, spine, head, eyes, armL, armR, legL, legR, racket, dumbbell, mug };
 }
