@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 import multer from "multer";
 import { z } from "zod";
-import { listTracks } from "./agents/music.js";
+import { listTracks, MINE, trackPath, userMusicDir } from "./agents/music.js";
 import { config } from "./config.js";
 import { planTasks } from "./pipeline.js";
 import { enqueue, queueLength } from "./queue.js";
@@ -22,6 +22,9 @@ const OptionsSchema = z.object({
   removeSilence: z.boolean().default(true),
   captions: z.boolean().default(true),
   music: z.string().default(""),
+  muteOriginal: z.boolean().default(false),
+  transition: z.enum(["fade", "flash", "zoom", "whip", "glitch", "mix"]).default("mix"),
+  rotate: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]).default(0),
 });
 
 fs.mkdirSync(path.join(config.dataDir, "uploads"), { recursive: true });
@@ -61,6 +64,28 @@ app.get("/api/health", (_req, res) => {
 });
 
 app.get("/api/music", async (_req, res) => res.json(await listTracks()));
+
+// Listen to a track before picking it: /api/music/play?name=<track>
+app.get("/api/music/play", (req, res) => {
+  const abs = trackPath(String(req.query.name ?? ""));
+  if (!abs) return res.status(404).json({ error: "Walang ganyang track" });
+  res.sendFile(abs, { maxAge: "1d" });
+});
+
+// Add your own music (sent as the raw file body). Returns the track name to use in options.music.
+app.put(
+  "/api/music/:name",
+  express.raw({ type: () => true, limit: 25 * 1024 * 1024 }),
+  (req, res) => {
+    const base = path.basename(String(req.params.name)).replace(/[^\w.\- ()]+/g, "_").slice(0, 80);
+    if (!/\.(mp3|m4a|wav|aac|ogg|opus|flac)$/i.test(base)) return res.status(400).json({ error: "MP3, M4A, WAV, AAC, OGG o FLAC lang ang pwede" });
+    const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    if (body.length < 1000) return res.status(400).json({ error: "Walang laman ang file" });
+    fs.mkdirSync(userMusicDir(), { recursive: true });
+    fs.writeFileSync(path.join(userMusicDir(), base), body);
+    res.status(201).json({ track: MINE + base });
+  },
+);
 
 app.get("/api/jobs", (_req, res) => res.json(listJobs()));
 
@@ -195,7 +220,9 @@ app.post("/api/montage", (req, res) => {
     const abs = path.join(jobDir(id), `in-${String(i).padStart(2, "0")}${ext}`);
     fs.renameSync(partPath(s!.id), abs);
     finishUpload(s!);
-    return { kind, name: s!.name, path: path.relative(config.dataDir, abs) };
+    const r = Number((s!.options as { rotate?: unknown } | null)?.rotate ?? 0);
+    const rotate = ([0, 90, 180, 270] as const).find((d) => d === r) ?? 0;
+    return { kind, name: s!.name, path: path.relative(config.dataDir, abs), rotate };
   });
   const videos = inputs.filter((x) => x.kind === "video").length;
   const job: Job = {

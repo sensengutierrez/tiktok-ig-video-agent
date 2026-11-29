@@ -54,10 +54,10 @@ export function addUploads(files: File[], optionsFor: (f: File) => Options): voi
 }
 
 /** Upload these files and join them, in this order, into one video. */
-export function addMontage(files: File[], options: Options): void {
+export function addMontage(files: File[], optionsFor: (f: File) => Options): void {
   const group = crypto.randomUUID();
   for (const file of files) {
-    items.push({ key: crypto.randomUUID(), file, options, status: "waiting", progress: 0, group });
+    items.push({ key: crypto.randomUUID(), file, options: optionsFor(file), status: "waiting", progress: 0, group });
   }
   emit();
   void pump();

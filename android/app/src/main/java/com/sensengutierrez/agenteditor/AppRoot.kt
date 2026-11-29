@@ -54,13 +54,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.launch
 
-enum class Tab(val label: String) { HQ("HQ"), Upload("Upload"), Jobs("Reports"), Settings("Settings") }
+enum class Tab(val label: String) { HQ("HQ"), Upload("Upload"), Gallery("Gallery"), Jobs("Reports"), Settings("Settings") }
 
 @Composable
 fun AppRoot(shared: MutableState<List<Uri>>, openJob: MutableState<String?>) {
@@ -101,6 +102,7 @@ fun AppRoot(shared: MutableState<List<Uri>>, openJob: MutableState<String?>) {
                     onConsumed = { shared.value = emptyList() },
                     onOpenJob = { openJob.value = it; tab = Tab.Jobs },
                 )
+                Tab.Gallery -> GalleryScreen(server, onOpen = { openJob.value = it; tab = Tab.Jobs })
                 Tab.Jobs -> if (job != null) JobScreen(server, job, onBack = { openJob.value = null })
                     else JobsScreen(server, onOpen = { openJob.value = it })
                 Tab.Settings -> SettingsScreen(
@@ -121,7 +123,7 @@ fun AppRoot(shared: MutableState<List<Uri>>, openJob: MutableState<String?>) {
                     NavigationRailItem(
                         selected = tab == t,
                         onClick = { select(t) },
-                        icon = { Icon(iconFor(t), contentDescription = t.label) },
+                        icon = { TabIcon(t) },
                         label = { Text(t.label) },
                         colors = NavigationRailItemDefaults.colors(indicatorColor = Pink.copy(alpha = 0.25f)),
                     )
@@ -139,7 +141,7 @@ fun AppRoot(shared: MutableState<List<Uri>>, openJob: MutableState<String?>) {
                         NavigationBarItem(
                             selected = tab == t,
                             onClick = { select(t) },
-                            icon = { Icon(iconFor(t), contentDescription = t.label) },
+                            icon = { TabIcon(t) },
                             label = { Text(t.label) },
                             colors = NavigationBarItemDefaults.colors(indicatorColor = Pink.copy(alpha = 0.25f)),
                         )
@@ -154,11 +156,14 @@ fun AppRoot(shared: MutableState<List<Uri>>, openJob: MutableState<String?>) {
     update?.let { info -> UpdateDialog(info, onDismiss = { update = null }) }
 }
 
-private fun iconFor(t: Tab) = when (t) {
-    Tab.HQ -> Icons.Filled.Home
-    Tab.Upload -> Icons.Filled.Add
-    Tab.Jobs -> Icons.AutoMirrored.Filled.List
-    Tab.Settings -> Icons.Filled.Settings
+@Composable
+private fun TabIcon(t: Tab) = when (t) {
+    Tab.HQ -> Icon(Icons.Filled.Home, contentDescription = t.label)
+    Tab.Upload -> Icon(Icons.Filled.Add, contentDescription = t.label)
+    // No picture icon in the core icon set; an emoji reads clearly.
+    Tab.Gallery -> Text("🖼️", fontSize = 20.sp)
+    Tab.Jobs -> Icon(Icons.AutoMirrored.Filled.List, contentDescription = t.label)
+    Tab.Settings -> Icon(Icons.Filled.Settings, contentDescription = t.label)
 }
 
 class HQWebState(val web: WebView, val voice: VoiceBridge) {

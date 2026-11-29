@@ -6,13 +6,18 @@ export interface RunResult {
   stderr: string;
 }
 
-export function run(bin: string, args: string[]): Promise<RunResult> {
+export function run(bin: string, args: string[], onStderr?: (chunk: string) => void): Promise<RunResult> {
   return new Promise((resolve, reject) => {
     const p = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     p.stdout.on("data", (d) => (stdout += d));
-    p.stderr.on("data", (d) => (stderr += d));
+    p.stderr.on("data", (d) => {
+      stderr += d;
+      // Keep only the tail: a long encode prints a status line many times a second.
+      if (stderr.length > 64_000) stderr = stderr.slice(-32_000);
+      onStderr?.(String(d));
+    });
     p.on("error", reject);
     p.on("close", (code) => resolve({ code: code ?? 1, stdout, stderr }));
   });
@@ -25,9 +30,22 @@ export function run(bin: string, args: string[]): Promise<RunResult> {
  */
 export const LOW_MEMORY = ["-filter_threads", "1", "-filter_complex_threads", "1"];
 
-export async function ffmpeg(args: string[]): Promise<RunResult> {
+export interface Progress {
+  /** Expected output length in seconds. */
+  duration: number;
+  /** Called with 0..1 as the encode moves along. */
+  onProgress: (p: number) => void;
+}
+
+export async function ffmpeg(args: string[], progress?: Progress): Promise<RunResult> {
   const withThreads = args.flatMap((a) => (a === "-i" ? ["-threads", "2", a] : [a]));
-  const r = await run("ffmpeg", ["-hide_banner", "-y", ...LOW_MEMORY, ...withThreads]);
+  const onStderr = progress && progress.duration > 0
+    ? (chunk: string) => {
+        const m = chunk.match(/time=(\d+):(\d+):([\d.]+)/g)?.pop()?.match(/(\d+):(\d+):([\d.]+)/);
+        if (m) progress.onProgress(Math.min(1, (Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])) / progress.duration));
+      }
+    : undefined;
+  const r = await run("ffmpeg", ["-hide_banner", "-y", ...LOW_MEMORY, ...withThreads], onStderr);
   if (r.code !== 0) {
     const tail = r.stderr.trim().split("\n").slice(-6).join("\n");
     throw new Error(`ffmpeg failed (${r.code}):\n${tail}`);

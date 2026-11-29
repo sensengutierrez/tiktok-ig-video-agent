@@ -222,7 +222,7 @@ fun JobScreen(server: String, id: String, onBack: () -> Unit) {
                 val fileName = j.originalName.substringBeforeLast('.') + "-edited.$ext"
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        onClick = { save(ctx, url, fileName, j.kind == "photo") },
+                        onClick = { save(ctx, url, fileName, j.kind == "photo", j.id, j.thumb) },
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.buttonColors(containerColor = Pink),
                     ) { Text("⬇ I-save sa phone") }
@@ -289,7 +289,7 @@ fun JobScreen(server: String, id: String, onBack: () -> Unit) {
 }
 
 /** Saves into Movies/AgentEditor or Pictures/AgentEditor so it shows up in the gallery. */
-private fun save(ctx: Context, url: String, name: String, photo: Boolean) {
+private fun save(ctx: Context, url: String, name: String, photo: Boolean, jobId: String, thumb: String?) {
     val dm = ctx.getSystemService(DownloadManager::class.java)
     val req = DownloadManager.Request(Uri.parse(url))
         .setTitle(name)
@@ -298,8 +298,10 @@ private fun save(ctx: Context, url: String, name: String, photo: Boolean) {
             if (photo) Environment.DIRECTORY_PICTURES else Environment.DIRECTORY_MOVIES,
             "AgentEditor/$name",
         )
-    dm.enqueue(req)
-    Toast.makeText(ctx, "Sine-save sa gallery (AgentEditor folder)...", Toast.LENGTH_LONG).show()
+    val id = dm.enqueue(req)
+    Saved.add(ctx, Saved.Item(jobId, name, photo, id, thumb, System.currentTimeMillis()))
+    val folder = if (photo) "Pictures/AgentEditor" else "Movies/AgentEditor"
+    Toast.makeText(ctx, "Sine-save sa $folder (makikita rin sa Gallery tab)", Toast.LENGTH_LONG).show()
 }
 
 /** Downloads to the app cache and opens the share sheet (TikTok, IG, Messenger...). */

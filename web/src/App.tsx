@@ -5,6 +5,7 @@ import { HQPage } from "./pages/HQPage";
 import { JobPage } from "./pages/JobPage";
 import { JobsPage } from "./pages/JobsPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { GalleryPage } from "./pages/GalleryPage";
 import { UploadPage } from "./pages/UploadPage";
 import { latestMain } from "./github";
 import { useUploads } from "./uploader";
@@ -49,6 +50,7 @@ function FullApp() {
   const tab =
     jobMatch || route.startsWith("#/jobs") ? "jobs"
     : route.startsWith("#/upload") ? "upload"
+    : route.startsWith("#/gallery") ? "gallery"
     : route.startsWith("#/settings") ? "settings"
     : "hq";
   return (
@@ -68,7 +70,7 @@ function FullApp() {
         <div hidden={tab !== "hq"}>
           <HQPage visible={tab === "hq"} />
         </div>
-        {jobMatch ? <JobPage id={jobMatch[1]} /> : tab === "jobs" ? <JobsPage /> : tab === "upload" ? <UploadPage /> : tab === "settings" ? <SettingsPage /> : null}
+        {jobMatch ? <JobPage id={jobMatch[1]} /> : tab === "jobs" ? <JobsPage /> : tab === "upload" ? <UploadPage /> : tab === "gallery" ? <GalleryPage /> : tab === "settings" ? <SettingsPage /> : null}
       </main>
       <nav className="tabbar">
         <a href="#/" className={tab === "hq" ? "active" : ""}>
@@ -77,6 +79,9 @@ function FullApp() {
         <a href="#/upload" className={tab === "upload" ? "active" : ""}>
           <span>＋</span>Upload
           {uploading > 0 && <b className="upload-badge">{uploading}</b>}
+        </a>
+        <a href="#/gallery" className={tab === "gallery" ? "active" : ""}>
+          <span>🖼️</span>Gallery
         </a>
         <a href="#/jobs" className={tab === "jobs" ? "active" : ""}>
           <span>☰</span>Reports

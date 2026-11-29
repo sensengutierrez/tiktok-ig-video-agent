@@ -44,7 +44,7 @@ export function JobPage({ id }: { id: string }) {
       <div className="bar"><div style={{ width: `${pct}%` }} /></div>
       <small className="muted">{finished} sa {job.tasks.length} agents tapos</small>
 
-      {busy && <div className="hq-embed"><HQ tasks={job.tasks} active /></div>}
+      {busy && <div className="hq-embed"><HQ tasks={job.tasks} active preview={job.thumb} jobName={job.originalName} /></div>}
       {!busy && job.finalOutput && <Result job={job} />}
 
       <h3 className="section">Task ng bawat agent</h3>

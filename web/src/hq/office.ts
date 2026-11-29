@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { buildDeskScreen, type DeskScreen } from "./deskScreen";
 import { CREW, type AgentId, type SlotKind } from "./crew";
 import { buildTV, type TV } from "./tv";
 
@@ -87,8 +88,8 @@ function plant(x: number, z: number, parent: THREE.Object3D) {
 
 export interface Office {
   root: THREE.Group;
-  /** Monitor screens per agent, lit while that agent works. */
-  screens: Record<AgentId, THREE.MeshStandardMaterial>;
+  /** Monitor screens per agent: they show the file being edited while that agent works. */
+  screens: Record<AgentId, DeskScreen>;
   ball: THREE.Mesh;
   tv: TV;
   /** Gym speakers; they pump to the beat. */
@@ -116,15 +117,15 @@ export function buildOffice(): Office {
   floorLabel("STUDIO", "#3b3f58", -6, 0.9, 3.2, root);
 
   // Desks
-  const screens = {} as Record<AgentId, THREE.MeshStandardMaterial>;
+  const screens = {} as Record<AgentId, DeskScreen>;
   CREW.forEach((c, i) => {
     const d = DESKS[i];
     box(2.4, 0.1, 1.1, "#8a6a4f", d.x, 0.78, d.z, root);
     for (const [dx, dz] of [[-1.1, -0.45], [1.1, -0.45], [-1.1, 0.45], [1.1, 0.45]]) box(0.08, 0.76, 0.08, "#5c4636", d.x + dx, 0.38, d.z + dz, root);
     box(1.0, 0.62, 0.08, "#15151c", d.x, 1.2, d.z - 0.3, root);
     box(0.08, 0.3, 0.08, "#15151c", d.x, 0.95, d.z - 0.32, root);
-    const screen = mat("#23233a", { emissive: new THREE.Color(c.color), emissiveIntensity: 0 });
-    const s = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.52), screen);
+    const screen = buildDeskScreen(c.id, c.color, c.role.toUpperCase());
+    const s = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.52), screen.material);
     s.position.set(d.x, 1.2, d.z - 0.255);
     root.add(s);
     screens[c.id] = screen;

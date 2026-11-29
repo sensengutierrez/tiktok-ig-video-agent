@@ -6,12 +6,17 @@ import { buildMontage } from "./montage.js";
 /** A quarter of a size, rounded to an even number (video sizes must be even). */
 const q = (n: number) => Math.round(n / 8) * 2;
 
-export function formatFilter(w: number, h: number, fit: "blur" | "crop"): string {
+/** ffmpeg filters that turn a picture by a quarter, half or three quarters (clockwise). */
+export const rotateFilter = (deg = 0) =>
+  deg === 90 ? "transpose=1," : deg === 180 ? "hflip,vflip," : deg === 270 ? "transpose=2," : "";
+
+export function formatFilter(w: number, h: number, fit: "blur" | "crop", rotate = 0): string {
+  const rot = rotateFilter(rotate);
   if (fit === "crop") {
-    return `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1`;
+    return `${rot}scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1`;
   }
   return [
-    `[0:v]split[a][b]`,
+    `[0:v]${rot}split[a][b]`,
     // Blur a quarter-size copy and scale it back up: looks the same, a fraction of the work and memory.
     `[a]scale=${q(w)}:${q(h)}:force_original_aspect_ratio=increase,crop=${q(w)}:${q(h)},boxblur=6:2,scale=${w}:${h}[bg]`,
     `[b]scale=${w}:${h}:force_original_aspect_ratio=decrease[fg]`,
@@ -30,12 +35,12 @@ export const formatter: Agent = {
     const info = await probe(ctx.inputPath);
     const out = path.join(ctx.workDir, "02-format.mp4");
     const fit = ctx.job.options.fit;
-    const vf = formatFilter(w, h, fit);
+    const vf = formatFilter(w, h, fit, ctx.job.options.rotate);
     const args =
       fit === "crop"
         ? ["-i", ctx.inputPath, "-vf", vf]
         : ["-i", ctx.inputPath, "-filter_complex", vf, "-map", "[v]", "-map", "0:a?"];
-    await ffmpeg([...args, "-r", "30", ...ENCODE, out]);
+    await ffmpeg([...args, "-r", "30", ...ENCODE, out], { duration: info.duration, onProgress: ctx.progress });
     return {
       status: "done",
       outputPath: out,

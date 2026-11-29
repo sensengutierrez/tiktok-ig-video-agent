@@ -15,8 +15,11 @@ const ISO = new THREE.Vector3(16, 18, 18);
 const ISO_PORTRAIT = new THREE.Vector3(22, 22, 6);
 const isoFor = (el: HTMLElement) => (el.clientWidth / Math.max(1, el.clientHeight) < 0.8 ? ISO_PORTRAIT : ISO);
 const TOP = new THREE.Vector3(0, 30, 0.01);
-const MAX_ZOOM = 6;
+const MAX_ZOOM = 10;
 const FOLLOW_ZOOM = 3;
+/** Over-the-shoulder direction for looking at a desk monitor (agents face -z at their desks). */
+const DESK_VIEW = new THREE.Vector3(0.3, 0.55, 1).normalize();
+const DESK_ZOOM = 8.5;
 
 interface Agent {
   rig: CharacterRig;
@@ -44,9 +47,13 @@ export interface HQProps {
   full?: boolean;
   /** When false the render loop pauses (e.g. another tab is open). */
   visible?: boolean;
+  /** Preview image of the file being edited, shown on the desk monitors. */
+  preview?: string;
+  /** Name of the file being edited. */
+  jobName?: string;
 }
 
-export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
+export function HQ3D({ tasks, active, full = false, visible = true, preview, jobName = "" }: HQProps) {
   const statusById = useMemo(() => {
     const m: Partial<Record<AgentId, AgentTask["status"]>> = {};
     for (const t of tasks) m[t.agent as AgentId] = t.status;
@@ -55,6 +62,24 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
   const places = useMemo(() => placeCrew(statusById, active), [statusById, active]);
   const placesRef = useRef(places);
   placesRef.current = places;
+  // What the desk monitors show: the latest preview of the file and each agent's progress.
+  const screenRef = useRef<{ image: HTMLImageElement | null; name: string; progress: Partial<Record<AgentId, number>> }>({
+    image: null, name: "", progress: {},
+  });
+  screenRef.current.name = jobName;
+  screenRef.current.progress = Object.fromEntries(
+    tasks.filter((t) => t.status === "running" && typeof t.progress === "number").map((t) => [t.agent, t.progress!]),
+  );
+  useEffect(() => {
+    if (!preview) {
+      screenRef.current.image = null;
+      return;
+    }
+    const img = new Image();
+    // Keep showing the old picture until the new one has loaded.
+    img.onload = () => (screenRef.current.image = img);
+    img.src = preview;
+  }, [preview]);
 
   const mount = useRef<HTMLDivElement>(null);
   const tagRefs = useRef<Partial<Record<AgentId, HTMLDivElement | null>>>({});
@@ -108,6 +133,13 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
     controls.screenSpacePanning = true;
     controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
     controls.target.set(0, 0, 0);
+    // Once you drag the view yourself, the camera stops turning toward the monitor for you.
+    let userTurned = false;
+    let deskZoomed = false;
+    const onStart = () => {
+      if (fingers <= 1) userTurned = true;
+    };
+    controls.addEventListener("start", onStart);
 
     scene.add(new THREE.HemisphereLight("#ffffff", "#5a5f80", 1.6));
     const sun = new THREE.DirectionalLight("#fff4e0", 2.2);
@@ -218,6 +250,8 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
     followStartRef.current = (id: AgentId | null) => {
       const was = followRef.current;
       followRef.current = id;
+      userTurned = false;
+      deskZoomed = false;
       controls.zoomToCursor = !id;
       if (id) zoomGoal = Math.max(camera.zoom, FOLLOW_ZOOM);
       if (!!was !== !!id) fit();
@@ -307,7 +341,8 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
 
         let face: number;
         if (walking) {
-          const step = Math.min(dist, 2.2 * dt);
+          // Hurry to the desk when there's work; stroll otherwise.
+          const step = Math.min(dist, (pl.activity === "working" ? 4.2 : 2.2) * dt);
           a.pos.addScaledVector(toTarget.normalize(), step);
           // One full stride (two steps) every ~1.3 m keeps the feet from sliding.
           a.stride += (step / 0.65) * Math.PI;
@@ -351,7 +386,8 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
         if (swing && !a.swung) hqSound.hit();
         a.swung = swing;
 
-        office.screens[c.id].emissiveIntensity = pl.activity === "working" && !walking ? 0.9 + Math.sin(t * 8) * 0.15 : 0;
+        const sc = screenRef.current;
+        office.screens[c.id].draw(t, pl.activity === "working" && !walking, { image: sc.image, progress: sc.progress[c.id], name: sc.name });
       }
 
       // Gym TV plays while someone works out; the speakers pump to the beat.
@@ -363,10 +399,26 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
       // Follow the chosen agent: slide the camera and its target along with them.
       const fid = followRef.current;
       if (fid) {
-        const goal = tmp.copy(agents[fid].rig.group.position).setY(1);
+        const a = agents[fid];
+        const atDesk = p[fid].activity === "working" && a.path.length <= 1 &&
+          a.pos.distanceTo(SLOTS[p[fid].slot][p[fid].index % SLOTS[p[fid].slot].length].pos) < 0.1;
+        // At the desk, look over their shoulder at the monitor.
+        // At the desk, aim at the monitor (about 1.2 m in front of them) instead of their head.
+        const goal = tmp.copy(a.rig.group.position).setY(atDesk ? 1.15 : 1);
+        if (atDesk) goal.z -= 1.0;
         const d = goal.sub(controls.target).multiplyScalar(Math.min(1, dt * 5));
         controls.target.add(d);
         camera.position.add(d);
+        if (atDesk && !userTurned) {
+          const off = camera.position.clone().sub(controls.target);
+          const len = off.length();
+          off.normalize().lerp(DESK_VIEW, Math.min(1, dt * 2.5)).normalize().multiplyScalar(len);
+          camera.position.copy(controls.target).add(off);
+          if (!deskZoomed) {
+            deskZoomed = true;
+            zoomGoal = Math.max(camera.zoom, DESK_ZOOM);
+          }
+        }
       }
       if (zoomGoal !== null) {
         camera.zoom += (zoomGoal - camera.zoom) * Math.min(1, dt * 4);
@@ -413,6 +465,7 @@ export function HQ3D({ tasks, active, full = false, visible = true }: HQProps) {
       renderer.domElement.removeEventListener("pointerdown", onDown);
       renderer.domElement.removeEventListener("pointerup", onUp);
       renderer.domElement.removeEventListener("pointercancel", onCancel);
+      controls.removeEventListener("start", onStart);
       controls.dispose();
       renderer.dispose();
       scene.traverse((o) => {

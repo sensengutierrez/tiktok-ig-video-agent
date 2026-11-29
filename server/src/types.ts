@@ -15,7 +15,15 @@ export interface JobOptions {
   captions: boolean;
   /** Background music file name from MUSIC_DIR, or "" for none */
   music: string;
+  /** Remove the original sound (keep only the music, if any). */
+  muteOriginal: boolean;
+  /** Montage: the cut between pieces. "mix" picks a different trendy one for each cut. */
+  transition: Transition;
+  /** Extra turn in degrees on top of the photo's own orientation (fix a sideways photo by hand). */
+  rotate: 0 | 90 | 180 | 270;
 }
+
+export type Transition = "fade" | "flash" | "zoom" | "whip" | "glitch" | "mix";
 
 export interface AgentTask {
   agent: AgentId;
@@ -30,6 +38,8 @@ export interface AgentTask {
   metrics?: Record<string, string | number>;
   /** Media URL of this agent's output, if it produced a file */
   output?: string;
+  /** 0..1 while running, when the agent can tell. */
+  progress?: number;
   logs: string[];
   error?: string;
 }
@@ -53,6 +63,8 @@ export interface Job {
   inputs?: MontageItem[];
   tasks: AgentTask[];
   finalOutput?: string;
+  /** Small preview image of the latest version, updated as agents finish. */
+  thumb?: string;
   report?: JobReport;
 }
 
@@ -60,6 +72,7 @@ export interface MontageItem {
   kind: "video" | "photo";
   path: string;
   name: string;
+  rotate?: 0 | 90 | 180 | 270;
 }
 
 export interface AgentContext {
@@ -71,6 +84,8 @@ export interface AgentContext {
   /** Data shared between agents (e.g. transcript) */
   shared: Record<string, unknown>;
   log: (msg: string) => void;
+  /** Report 0..1 progress for the HQ screens. */
+  progress: (p: number) => void;
 }
 
 export interface AgentResult {

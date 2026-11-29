@@ -85,8 +85,16 @@ class MontageWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
             prefs(ctx).edit().apply { (0 until count).forEach { remove("$group:$it") } }.apply()
 
         /** Upload every file (two at a time), then join them. Retrying with the same group skips files already up. */
-        fun enqueue(ctx: Context, uris: List<Uri>, options: JSONObject, group: String = UUID.randomUUID().toString()) {
-            val uploads = uris.mapIndexed { i, uri -> UploadWorker.request(ctx, uri, options, group, i) }
+        fun enqueue(
+            ctx: Context, uris: List<Uri>, options: JSONObject,
+            group: String = UUID.randomUUID().toString(),
+            /** Clockwise turn for each file (0, 90, 180, 270), chosen by hand. */
+            rotations: List<Int> = emptyList(),
+        ) {
+            val uploads = uris.mapIndexed { i, uri ->
+                val o = JSONObject(options.toString()).put("rotate", rotations.getOrElse(i) { 0 })
+                UploadWorker.request(ctx, uri, o, group, i)
+            }
             val join = OneTimeWorkRequestBuilder<MontageWorker>()
                 .setInputData(workDataOf(KEY_GROUP to group, KEY_COUNT to uris.size, UploadWorker.KEY_OPTIONS to options.toString()))
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
@@ -98,6 +106,7 @@ class MontageWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
                 .addTag("group:$group")
                 .addTag("uris:" + JSONArray(uris.map { it.toString() }))
                 .addTag("opts:$options")
+                .addTag("rots:" + JSONArray(rotations))
                 .build()
             WorkManager.getInstance(ctx)
                 .beginUniqueWork("montage-$group", ExistingWorkPolicy.REPLACE, uploads)
