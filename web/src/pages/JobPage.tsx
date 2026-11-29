@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getJSON } from "../api";
 import type { AgentTask, Job } from "../types";
+import { HQ } from "../hq/HQ";
 import { StatusPill } from "./StatusPill";
 
 const ICON: Record<string, string> = {
@@ -43,6 +44,7 @@ export function JobPage({ id }: { id: string }) {
       <div className="bar"><div style={{ width: `${pct}%` }} /></div>
       <small className="muted">{finished} sa {job.tasks.length} agents tapos</small>
 
+      {busy && <HQ tasks={job.tasks} active />}
       {!busy && job.finalOutput && <Result job={job} />}
 
       <h3 className="section">Task ng bawat agent</h3>

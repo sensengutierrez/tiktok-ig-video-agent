@@ -13,7 +13,7 @@ export function JobsPage() {
   }, []);
 
   if (!jobs) return <div className="page muted">Loading...</div>;
-  if (!jobs.length) return <div className="page muted">Wala pang na-edit. Mag-upload sa Edit tab.</div>;
+  if (!jobs.length) return <div className="page muted">Wala pang na-edit. Mag-upload sa Upload tab.</div>;
   return (
     <div className="page">
       <h2>Reports</h2>
