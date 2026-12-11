@@ -9,6 +9,8 @@ import { MONTAGE_PHOTO_SCALE } from "./photo.js";
 
 /** How long each photo stays on screen (rounded to the music's beat when there is one). */
 export const PHOTO_SECONDS = 3;
+/** A single photo with music is shown this long. */
+export const SINGLE_PHOTO_SECONDS = 10;
 const EDGE = 0.35;
 const FPS = 30;
 /** Every piece gets the same video and audio settings so they can be joined without encoding again. */
@@ -72,10 +74,10 @@ export function kenBurns(i: number, w: number, h: number, seconds = PHOTO_SECOND
 }
 
 /** Photo time that fits the beat: a whole, even number of beats close to PHOTO_SECONDS. */
-export function photoSeconds(bpm: number | null): number {
-  if (!bpm) return PHOTO_SECONDS;
+export function photoSeconds(bpm: number | null, seconds = PHOTO_SECONDS): number {
+  if (!bpm) return seconds;
   const beat = 60 / bpm;
-  return Math.max(2, Math.round(PHOTO_SECONDS / beat / 2) * 2) * beat;
+  return Math.max(2, Math.round(seconds / beat / 2) * 2) * beat;
 }
 
 /** Video length cut down to end on a beat, so the next piece lands on the music. */
@@ -147,7 +149,8 @@ export async function buildMontage(ctx: AgentContext): Promise<AgentResult> {
     let d: number;
     let hasAudio = false;
     if (it.kind === "photo") {
-      d = photoSeconds(bpm);
+      // A lone photo with music becomes a short clip, long enough for the song to be heard.
+      d = items.length === 1 ? photoSeconds(bpm, SINGLE_PHOTO_SECONDS) : photoSeconds(bpm);
     } else {
       const info = await probe(src);
       d = onBeat(info.duration, bpm);
@@ -176,7 +179,9 @@ export async function buildMontage(ctx: AgentContext): Promise<AgentResult> {
   return {
     status: "done",
     outputPath: out,
-    summary:
+    summary: items.length === 1
+      ? `Ginawang ${total.toFixed(1)}s na ${w}x${h} video ang photo na may slow zoom` + (bpm ? `, sakto sa beat ng music (${bpm} BPM).` : ".")
+      :
       `Pinagsama ang ${parts.join(" at ")} sa isang ${w}x${h} video (${total.toFixed(1)}s) na may ${cut}` +
       (bpm ? `, sabay sa beat ng music (${bpm} BPM).` : "."),
     metrics: { pieces: items.length, videos, photos, seconds: Number(total.toFixed(1)), to: `${w}x${h}`, transition, ...(bpm ? { bpm } : {}) },

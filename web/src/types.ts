@@ -31,6 +31,12 @@ export interface Options {
   captions: boolean;
   music: string;
   muteOriginal: boolean;
+  /** Music loudness 0-100 (60 = normal). */
+  musicVolume: number;
+  /** Start the song this many seconds in. */
+  musicStart: number;
+  /** Lower the music while someone talks. */
+  ducking: boolean;
   transition: Transition;
   rotate: Rotation;
 }

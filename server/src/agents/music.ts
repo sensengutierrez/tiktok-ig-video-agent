@@ -41,6 +41,10 @@ export const bpmOf = (name: string): number | null => {
 export const trackTitle = (name: string) =>
   path.basename(name).replace(/\.\w+$/, "").replace(/[_ ]*\d{2,3}\s*bpm/i, "").replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()).trim();
 
+const clamp = (n: number, lo: number, hi: number) => (Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : lo);
+/** 75 -> "1:15" */
+export const fmtTime = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
 export const music: Agent = {
   id: "music",
   title: "Music/SFX",
@@ -65,26 +69,56 @@ export const music: Agent = {
     }
 
     const name = trackTitle(track);
+    const o = ctx.job.options;
+    const level = clamp(o.musicVolume ?? 60, 0, 100);
+    let start = clamp(o.musicStart ?? 0, 0, 1800);
+    if (start > 0) {
+      // Past the end of the song: start from the top instead of making silence.
+      const song = await probe(track).catch(() => null);
+      if (song && song.duration > 0 && start > song.duration - 2) {
+        ctx.log(`Lampas sa haba ng kanta ang simula (${fmtTime(start)}), sa umpisa na lang`);
+        start = 0;
+      }
+    }
+    const duck = o.ducking !== false;
+    // Photos only (e.g. one photo + music): the "original sound" is just silence.
+    const photosOnly = ctx.job.kind === "montage" && (ctx.job.inputs ?? []).every((i) => i.kind === "photo");
+    const musicOnly = mute || !info.hasAudio || photosOnly;
+    // 60 keeps the old sound: 0.35 under a voice, 0.8 on its own.
+    const gain = ((level / 60) * (musicOnly ? 0.8 : 0.35)).toFixed(3);
+    const fadeIn = start > 0 ? "afade=t=in:d=0.4," : "";
     const fadeOut = `afade=t=out:st=${Math.max(0, info.duration - 1.5).toFixed(3)}:d=1.5`;
-    const musicOnly = mute || !info.hasAudio;
+    const m = `[1:a]${fadeIn}volume=${gain},${fadeOut}`;
     const filter = musicOnly
-      ? `[1:a]volume=0.8,${fadeOut}[a]`
-      : `[0:a]asplit[v1][v2];[1:a]volume=0.35,${fadeOut}[m];[m][v1]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=400[d];[v2][d]amix=inputs=2:duration=first:normalize=0[a]`;
+      ? `${m}[a]`
+      : duck
+        ? `[0:a]asplit[v1][v2];${m}[m];[m][v1]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=400[d];[v2][d]amix=inputs=2:duration=first:normalize=0[a]`
+        : `${m}[m];[0:a][m]amix=inputs=2:duration=first:normalize=0[a]`;
     await ffmpeg([
-      "-i", ctx.inputPath, "-stream_loop", "-1", "-i", track,
+      "-i", ctx.inputPath,
+      // Start the song where the user chose (e.g. the chorus), then loop it if the video is longer.
+      "-stream_loop", "-1", ...(start > 0 ? ["-ss", start.toFixed(2)] : []), "-i", track,
       "-filter_complex", filter, "-map", "0:v", "-map", "[a]", "-t", info.duration.toFixed(3),
       // Only the sound changes, so copy the video as-is instead of encoding it again.
       "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out,
     ], progress);
+    const extra = [start > 0 && `simula sa ${fmtTime(start)}`, level !== 60 && `volume ${level}%`].filter(Boolean).join(", ");
+    const tail = extra ? ` (${extra})` : "";
     return {
       status: "done",
       outputPath: out,
       summary: mute
-        ? `Tinanggal ang original na sound at pinalitan ng "${name}".`
-        : info.hasAudio
-          ? `Nilagyan ng "${name}" na may auto-ducking sa boses.`
-          : `Nilagyan ng "${name}" bilang soundtrack.`,
-      metrics: { track: name, ducking: musicOnly ? "n/a" : "on", original: mute ? "off" : "on" },
+        ? `Tinanggal ang original na sound at pinalitan ng "${name}"${tail}.`
+        : !musicOnly
+          ? `Nilagyan ng "${name}"${tail}${duck ? " na may auto-ducking sa boses" : ""}.`
+          : `Nilagyan ng "${name}" bilang soundtrack${tail}.`,
+      metrics: {
+        track: name,
+        volume: `${level}%`,
+        ...(start > 0 ? { start: fmtTime(start) } : {}),
+        ducking: musicOnly ? "n/a" : duck ? "on" : "off",
+        original: mute ? "off" : "on",
+      },
     };
   },
 };

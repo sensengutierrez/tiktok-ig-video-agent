@@ -28,6 +28,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -76,6 +78,10 @@ fun UploadScreen(server: String, preselected: List<Uri>, onConsumed: () -> Unit,
     var removeSilence by remember { mutableStateOf(true) }
     var captions by remember { mutableStateOf(true) }
     var music by remember { mutableStateOf("") }
+    var musicVolume by remember { mutableStateOf(60) }
+    var musicStart by remember { mutableStateOf(0) }
+    var ducking by remember { mutableStateOf(true) }
+    var songLength by remember { mutableStateOf(240) }
     var tracks by remember { mutableStateOf<List<String>>(emptyList()) }
     var combine by remember { mutableStateOf(false) }
     var muteOriginal by remember { mutableStateOf(false) }
@@ -89,6 +95,12 @@ fun UploadScreen(server: String, preselected: List<Uri>, onConsumed: () -> Unit,
         }
     }
     LaunchedEffect(server) { tracks = runCatching { Api.music(server) }.getOrDefault(emptyList()) }
+    // Song length, so the start slider only covers the song.
+    LaunchedEffect(music) {
+        if (music.isNotEmpty()) {
+            songLength = runCatching { Api.musicLength(server, music).toInt() }.getOrDefault(0).takeIf { it > 0 } ?: 240
+        }
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) { uris ->
         uris.filter { it !in picked }.forEach { picked.add(it) }
@@ -203,11 +215,30 @@ fun UploadScreen(server: String, preselected: List<Uri>, onConsumed: () -> Unit,
                     }
                     if (hasVideo || together) {
                         Toggle("🔇 Tanggalin ang original na sound", muteOriginal) { muteOriginal = it }
-                        Label("🎵 Background music")
-                        MusicPicker(server, tracks, music, onChange = { music = it }, onAdded = { t ->
-                            if (t !in tracks) tracks = tracks + t
-                            music = t
-                        })
+                    }
+                    Label("🎵 Background music")
+                    if (hasPhoto) {
+                        Text(
+                            if (music.isNotEmpty()) "Ang photo ay gagawing 10 segundong video na may music at slow zoom."
+                            else "Pumili ng music para gawing video ang photo na may kanta.",
+                            color = Muted, fontSize = 13.sp,
+                        )
+                    }
+                    MusicPicker(server, tracks, music, musicStart, onChange = {
+                        if (it != music) musicStart = 0
+                        music = it
+                    }, onAdded = { t ->
+                        if (t !in tracks) tracks = tracks + t
+                        music = t
+                        musicStart = 0
+                    })
+                    if (music.isNotEmpty()) {
+                        MusicSlider("🔊 Lakas ng music", "$musicVolume%", musicVolume, 0..100) { musicVolume = it }
+                        MusicSlider("⏱️ Simula ng kanta", mmss(musicStart), musicStart, 0..maxOf(1, songLength - 3)) { musicStart = it }
+                        Text("Ilipat para magsimula sa chorus. Pindutin ang ▶ para marinig mula doon.", color = Muted, fontSize = 12.sp)
+                        if (hasVideo && !muteOriginal) {
+                            Toggle("🗣️ Hinaan ang music kapag may nagsasalita", ducking) { ducking = it }
+                        }
                     }
                 }
             }
@@ -218,12 +249,22 @@ fun UploadScreen(server: String, preselected: List<Uri>, onConsumed: () -> Unit,
                             val opts = JSONObject().put("aspect", videoAspect).put("fit", fit)
                                 .put("removeSilence", false).put("captions", false).put("music", music)
                                 .put("muteOriginal", muteOriginal).put("transition", transition)
+                                .put("musicVolume", musicVolume).put("musicStart", musicStart).put("ducking", ducking)
                             MontageWorker.enqueue(ctx, picked.toList(), opts, rotations = picked.map { turns[it] ?: 0 })
                         } else picked.forEach { uri ->
+                            if (music.isNotEmpty() && isImage(ctx, uri)) {
+                                // A photo with music becomes its own short video.
+                                val clip = JSONObject().put("aspect", photoAspect).put("fit", fit)
+                                    .put("removeSilence", false).put("captions", false).put("music", music)
+                                    .put("musicVolume", musicVolume).put("musicStart", musicStart).put("ducking", ducking)
+                                MontageWorker.enqueue(ctx, listOf(uri), clip, rotations = listOf(turns[uri] ?: 0))
+                                return@forEach
+                            }
                             val opts = JSONObject()
                                 .put("aspect", if (isImage(ctx, uri)) photoAspect else videoAspect)
                                 .put("fit", fit).put("removeSilence", removeSilence).put("captions", captions).put("music", music)
                                 .put("muteOriginal", muteOriginal).put("rotate", turns[uri] ?: 0)
+                                .put("musicVolume", musicVolume).put("musicStart", musicStart).put("ducking", ducking)
                             UploadWorker.enqueue(ctx, uri, opts)
                         }
                         picked.clear()
@@ -361,11 +402,29 @@ fun trackTitle(name: String): String =
         .replace(Regex("[-_]+"), " ")
         .split(' ').filter { it.isNotEmpty() }.joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
 
+private fun mmss(s: Int) = "%d:%02d".format(s / 60, s % 60)
+
+@Composable
+private fun MusicSlider(label: String, shown: String, value: Int, range: IntRange, onChange: (Int) -> Unit) {
+    Column {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, modifier = Modifier.weight(1f))
+            Text(shown, color = Pink, fontWeight = FontWeight.Bold)
+        }
+        Slider(
+            value = value.toFloat(),
+            onValueChange = { onChange(it.toInt()) },
+            valueRange = range.first.toFloat()..range.last.toFloat(),
+            colors = SliderDefaults.colors(thumbColor = Pink, activeTrackColor = Pink),
+        )
+    }
+}
+
 private fun bpmOf(name: String) = Regex("(\\d{2,3})\\s*bpm", RegexOption.IGNORE_CASE).find(name)?.groupValues?.get(1)
 
 /** Pick background music: listen first, or add your own from the phone. */
 @Composable
-private fun MusicPicker(server: String, tracks: List<String>, value: String, onChange: (String) -> Unit, onAdded: (String) -> Unit) {
+private fun MusicPicker(server: String, tracks: List<String>, value: String, start: Int, onChange: (String) -> Unit, onAdded: (String) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var playing by remember { mutableStateOf("") }
@@ -379,7 +438,11 @@ private fun MusicPicker(server: String, tracks: List<String>, value: String, onC
         playing = t
         player[0] = android.media.MediaPlayer().apply {
             setDataSource(server + "/api/music/play?name=" + java.net.URLEncoder.encode(t, "UTF-8").replace("+", "%20"))
-            setOnPreparedListener { it.start() }
+            setOnPreparedListener { mp ->
+                // The chosen track plays from the chosen start, so you hear what goes in the video.
+                if (t == value && start > 0) mp.seekTo((start * 1000).coerceAtMost(maxOf(0, mp.duration - 1000)))
+                mp.start()
+            }
             setOnCompletionListener { playing = "" }
             setOnErrorListener { _, _, _ -> playing = ""; true }
             prepareAsync()

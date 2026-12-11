@@ -158,6 +158,12 @@ object Api {
         (0 until a.length()).map { a.getString(it) }
     }
 
+    /** How long a track is, in seconds (0 if unknown). */
+    suspend fun musicLength(server: String, name: String): Double = withContext(Dispatchers.IO) {
+        val enc = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+        JSONObject(Http.get("$server/api/music/info?name=$enc")).optDouble("duration", 0.0)
+    }
+
     /** Add your own music. Returns the track name to use as the "music" option. */
     suspend fun uploadMusic(server: String, name: String, bytes: ByteArray): String = withContext(Dispatchers.IO) {
         val enc = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
