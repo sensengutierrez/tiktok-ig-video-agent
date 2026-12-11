@@ -189,3 +189,54 @@ test("beat sync: photo time and video cuts land on the beat", async () => {
   assert.equal(trackTitle("budots-bounce_128bpm.mp3"), "Budots Bounce");
   assert.deepEqual([0, 1, 2, 3, 4].map((i) => transitionFor("mix", i)), ["zoom", "flash", "whip", "glitch", "zoom"]);
 });
+
+test("music: volume, start point and no ducking go into the mix", async () => {
+  const dir = jobDir("mus1");
+  fs.mkdirSync(dir, { recursive: true });
+  const input = path.join(dir, "input.mp4");
+  const song = path.join(tmp, "music", "long_song.mp3");
+  await ffmpeg(["-f", "lavfi", "-i", "sine=frequency=330:duration=20", song]);
+  await ffmpeg([
+    "-f", "lavfi", "-i", "testsrc=size=360x640:rate=30:duration=3",
+    "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+    "-c:v", "libx264", "-c:a", "aac", "-shortest", input,
+  ]);
+  const job = makeJob("mus1", "video", input, "long_song.mp3") as any;
+  Object.assign(job.options, { removeSilence: false, musicVolume: 90, musicStart: 12, ducking: false });
+  await runPipeline(job);
+  const t = job.tasks.find((x: any) => x.agent === "music");
+  assert.equal(t.status, "done", t.error);
+  assert.equal(t.metrics.volume, "90%");
+  assert.equal(t.metrics.start, "0:12");
+  assert.equal(t.metrics.ducking, "off");
+  assert.match(t.summary, /simula sa 0:12/);
+
+  // A start past the end of the song falls back to the top instead of silence.
+  const job2 = makeJob("mus2", "video", input, "long_song.mp3") as any;
+  fs.mkdirSync(jobDir("mus2"), { recursive: true });
+  Object.assign(job2.options, { removeSilence: false, musicStart: 600 });
+  await runPipeline(job2);
+  const t2 = job2.tasks.find((x: any) => x.agent === "music");
+  assert.equal(t2.status, "done", t2.error);
+  assert.equal(t2.metrics.start, undefined);
+});
+
+test("one photo + music becomes a short video with sound", async () => {
+  const sharp = (await import("sharp")).default;
+  const dir = jobDir("pm1");
+  fs.mkdirSync(dir, { recursive: true });
+  const p = path.join(dir, "in-00.jpg");
+  await sharp({ create: { width: 1200, height: 1600, channels: 3, background: "#a5c" } }).jpeg().toFile(p);
+  fs.copyFileSync(path.join(tmp, "music", "chill.mp3"), path.join(tmp, "music", "pop_120bpm.mp3"));
+  const job = makeJob("pm1", "montage", p, "pop_120bpm.mp3") as any;
+  job.options.aspect = "9:16";
+  job.inputs = [{ kind: "photo", path: path.relative(tmp, p), name: "me.jpg" }];
+  job.tasks = planTasks(job);
+  await runPipeline(job);
+  for (const t of job.tasks) assert.equal(t.status, "done", `${t.agent}: ${t.error}`);
+  const info = await probe(path.join(tmp, job.finalOutput.replace("/media/", "")));
+  assert.ok(info.hasAudio);
+  assert.equal(info.height, 1920);
+  // 120 BPM: 10s is exactly 20 beats.
+  assert.ok(Math.abs(info.duration - 10) < 0.3, `expected ~10s, got ${info.duration}s`);
+});

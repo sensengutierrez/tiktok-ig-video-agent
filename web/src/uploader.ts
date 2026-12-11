@@ -90,7 +90,8 @@ const joining = new Set<string>();
 async function joinMontage(group: string): Promise<void> {
   const g = items.filter((i) => i.group === group);
   if (!g.length || joining.has(group) || !g.every((i) => i.status === "held")) return;
-  if (g.length < 2) {
+  // One file is only joined as "photo + music".
+  if (g.length < 2 && !g[0].options.music) {
     g.forEach((i) => patch(i.key, { status: "error", error: "Kailangan ng 2 o higit pang files" }));
     return;
   }

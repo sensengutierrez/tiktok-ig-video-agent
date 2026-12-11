@@ -30,7 +30,7 @@ const TRANSITIONS: [Transition, string][] = [
 ];
 
 /** Pick background music: listen first, or add your own from the phone. */
-function MusicPicker({ tracks, value, onChange, onAdded }: { tracks: string[]; value: string; onChange: (t: string) => void; onAdded: (t: string) => void }) {
+function MusicPicker({ tracks, value, start, onChange, onAdded }: { tracks: string[]; value: string; start: number; onChange: (t: string) => void; onAdded: (t: string) => void }) {
   const audio = useRef<HTMLAudioElement | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const [playing, setPlaying] = useState("");
@@ -41,6 +41,8 @@ function MusicPicker({ tracks, value, onChange, onAdded }: { tracks: string[]; v
     if (playing === t) return setPlaying("");
     const a = new Audio(`/api/music/play?name=${encodeURIComponent(t)}`);
     a.onended = () => setPlaying("");
+    // The chosen track plays from the chosen start, so you hear what goes in the video.
+    if (t === value && start > 0) a.addEventListener("loadedmetadata", () => { a.currentTime = Math.min(start, Math.max(0, a.duration - 1)); }, { once: true });
     void a.play();
     audio.current = a;
     setPlaying(t);
@@ -80,13 +82,41 @@ function MusicPicker({ tracks, value, onChange, onAdded }: { tracks: string[]; v
   );
 }
 
+const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+/** Loudness, where the song starts, and ducking for the chosen track. */
+function MusicSettings({ volume, start, length, ducking, showDucking, onChange }: {
+  volume: number; start: number; length: number; ducking: boolean; showDucking: boolean;
+  onChange: (o: Partial<Pick<Options, "musicVolume" | "musicStart" | "ducking">>) => void;
+}) {
+  return (
+    <div className="music-settings">
+      <label className="slider">
+        <span>🔊 Lakas ng music <b>{volume}%</b></span>
+        <input type="range" min={0} max={100} step={5} value={volume} onChange={(e) => onChange({ musicVolume: Number(e.target.value) })} />
+      </label>
+      <label className="slider">
+        <span>⏱️ Simula ng kanta <b>{mmss(start)}</b></span>
+        <input type="range" min={0} max={Math.max(1, Math.floor(length - 3))} step={1} value={start} onChange={(e) => onChange({ musicStart: Number(e.target.value) })} />
+        <small className="muted">Ilipat para magsimula sa chorus. Pindutin ang ▶ para marinig mula doon.</small>
+      </label>
+      {showDucking && (
+        <label className="toggle">
+          <span>🗣️ Hinaan ang music kapag may nagsasalita</span>
+          <input type="checkbox" checked={ducking} onChange={(e) => onChange({ ducking: e.target.checked })} />
+        </label>
+      )}
+    </div>
+  );
+}
+
 export function UploadPage() {
   const input = useRef<HTMLInputElement>(null);
   const [picked, setPicked] = useState<File[]>([]);
   const [tracks, setTracks] = useState<string[]>([]);
   const [opts, setOpts] = useState<Omit<Options, "aspect" | "rotate"> & { videoAspect: Options["aspect"]; photoAspect: Options["aspect"] }>({
     videoAspect: "9:16", photoAspect: "4:5", fit: "blur", removeSilence: true, captions: true, music: "",
-    muteOriginal: false, transition: "mix",
+    muteOriginal: false, transition: "mix", musicVolume: 60, musicStart: 0, ducking: true,
   });
   const [turns, setTurns] = useState<Record<string, Rotation>>({});
   const turn = (f: File) => setTurns((r) => ({ ...r, [fileKey(f)]: ((((r[fileKey(f)] ?? 0) + 90) % 360) as Rotation) }));
@@ -99,6 +129,14 @@ export function UploadPage() {
   useEffect(() => {
     getJSON<string[]>("/api/music").then(setTracks).catch(() => {});
   }, []);
+  // Song length, so the start slider only covers the song.
+  const [songLength, setSongLength] = useState(240);
+  useEffect(() => {
+    if (!opts.music) return;
+    getJSON<{ duration: number }>(`/api/music/info?name=${encodeURIComponent(opts.music)}`)
+      .then((r) => setSongLength(r.duration || 240))
+      .catch(() => setSongLength(240));
+  }, [opts.music]);
 
   function add(list: FileList | null) {
     if (!list) return;
@@ -111,7 +149,15 @@ export function UploadPage() {
     const { videoAspect, photoAspect, ...rest } = opts;
     const rotate = (f: File) => turns[fileKey(f)] ?? 0;
     if (together) addMontage(picked, (f) => ({ ...rest, aspect: videoAspect, removeSilence: false, captions: false, rotate: rotate(f) }));
-    else addUploads(picked, (f) => ({ ...rest, aspect: isImage(f) ? photoAspect : videoAspect, rotate: rotate(f) }));
+    else {
+      // A photo with music becomes its own short video; everything else is edited as usual.
+      const asClip = (f: File) => Boolean(rest.music) && isImage(f);
+      for (const f of picked.filter(asClip)) {
+        addMontage([f], () => ({ ...rest, aspect: photoAspect, removeSilence: false, captions: false, rotate: rotate(f) }));
+      }
+      const rest2 = picked.filter((f) => !asClip(f));
+      if (rest2.length) addUploads(rest2, (f) => ({ ...rest, aspect: isImage(f) ? photoAspect : videoAspect, rotate: rotate(f) }));
+    }
     setPicked([]);
     setTurns({});
   }
@@ -213,22 +259,36 @@ export function UploadPage() {
             </>
           )}
           {(hasVideo || together) && (
-            <>
-              <label className="toggle">
-                <span>🔇 Tanggalin ang original na sound</span>
-                <input type="checkbox" checked={opts.muteOriginal} onChange={(e) => set("muteOriginal", e.target.checked)} />
-              </label>
-              <h3>🎵 Background music</h3>
-              <MusicPicker
-                tracks={tracks}
-                value={opts.music}
-                onChange={(t) => set("music", t)}
-                onAdded={(t) => {
-                  setTracks((l) => (l.includes(t) ? l : [...l, t]));
-                  set("music", t);
-                }}
-              />
-            </>
+            <label className="toggle">
+              <span>🔇 Tanggalin ang original na sound</span>
+              <input type="checkbox" checked={opts.muteOriginal} onChange={(e) => set("muteOriginal", e.target.checked)} />
+            </label>
+          )}
+          <h3>🎵 Background music</h3>
+          {hasPhoto && (
+            <small className="muted">
+              {opts.music ? "Ang photo ay gagawing 10 segundong video na may music at slow zoom." : "Pumili ng music para gawing video ang photo na may kanta."}
+            </small>
+          )}
+          <MusicPicker
+            tracks={tracks}
+            value={opts.music}
+            start={opts.musicStart}
+            onChange={(t) => setOpts((o) => ({ ...o, music: t, musicStart: t === o.music ? o.musicStart : 0 }))}
+            onAdded={(t) => {
+              setTracks((l) => (l.includes(t) ? l : [...l, t]));
+              setOpts((o) => ({ ...o, music: t, musicStart: 0 }));
+            }}
+          />
+          {opts.music && (
+            <MusicSettings
+              volume={opts.musicVolume}
+              start={opts.musicStart}
+              length={songLength}
+              ducking={opts.ducking}
+              showDucking={hasVideo && !opts.muteOriginal}
+              onChange={(o) => setOpts((x) => ({ ...x, ...o }))}
+            />
           )}
         </section>
       )}

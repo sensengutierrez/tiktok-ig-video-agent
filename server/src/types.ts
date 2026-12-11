@@ -17,6 +17,12 @@ export interface JobOptions {
   music: string;
   /** Remove the original sound (keep only the music, if any). */
   muteOriginal: boolean;
+  /** Music loudness, 0-100 (60 = normal). */
+  musicVolume?: number;
+  /** Start the song this many seconds in (skip the intro, start on the chorus). */
+  musicStart?: number;
+  /** Lower the music while someone talks. */
+  ducking?: boolean;
   /** Montage: the cut between pieces. "mix" picks a different trendy one for each cut. */
   transition: Transition;
   /** Extra turn in degrees on top of the photo's own orientation (fix a sideways photo by hand). */

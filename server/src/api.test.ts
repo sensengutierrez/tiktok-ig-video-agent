@@ -140,4 +140,7 @@ test("own music: upload it, see it in the list, play it", async () => {
   assert.equal(play.status, 200);
   assert.equal((await play.arrayBuffer()).byteLength, body.length);
   assert.equal((await fetch(`${base}/api/music/play?name=../../etc/passwd`)).status, 404);
+  const info = (await (await fetch(`${base}/api/music/info?name=${encodeURIComponent(track)}`)).json()) as { duration: number };
+  assert.ok(Math.abs(info.duration - 2) < 0.2, `expected ~2s, got ${info.duration}`);
+  assert.equal((await fetch(`${base}/api/music/info?name=nope.mp3`)).status, 404);
 });

@@ -7,6 +7,7 @@ import multer from "multer";
 import { z } from "zod";
 import { listTracks, MINE, trackPath, userMusicDir } from "./agents/music.js";
 import { config } from "./config.js";
+import { probe } from "./ffmpeg.js";
 import { planTasks } from "./pipeline.js";
 import { enqueue, queueLength } from "./queue.js";
 import { getJob, jobDir, listJobs, loadJobs, saveJob, unfinishedJobs } from "./store.js";
@@ -23,6 +24,9 @@ const OptionsSchema = z.object({
   captions: z.boolean().default(true),
   music: z.string().default(""),
   muteOriginal: z.boolean().default(false),
+  musicVolume: z.number().int().min(0).max(100).default(60),
+  musicStart: z.number().min(0).max(1800).default(0),
+  ducking: z.boolean().default(true),
   transition: z.enum(["fade", "flash", "zoom", "whip", "glitch", "mix"]).default("mix"),
   rotate: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]).default(0),
 });
@@ -70,6 +74,14 @@ app.get("/api/music/play", (req, res) => {
   const abs = trackPath(String(req.query.name ?? ""));
   if (!abs) return res.status(404).json({ error: "Walang ganyang track" });
   res.sendFile(abs, { maxAge: "1d" });
+});
+
+// How long a track is, so the app can offer a start point inside it: /api/music/info?name=<track>
+app.get("/api/music/info", async (req, res) => {
+  const abs = trackPath(String(req.query.name ?? ""));
+  if (!abs) return res.status(404).json({ error: "Walang ganyang track" });
+  const info = await probe(abs).catch(() => null);
+  res.json({ duration: info?.duration ?? 0 });
 });
 
 // Add your own music (sent as the raw file body). Returns the track name to use in options.music.
@@ -203,7 +215,7 @@ app.post("/api/uploads/:id/complete", (req, res) => {
 // ---- Montage: join several finished uploads (videos and photos) into one video ----
 app.post("/api/montage", (req, res) => {
   const ids: unknown = req.body?.uploads;
-  if (!Array.isArray(ids) || ids.length < 2) return res.status(400).json({ error: "Pumili ng 2 o higit pang files" });
+  if (!Array.isArray(ids) || ids.length < 1) return res.status(400).json({ error: "Walang files na pagsasamahin" });
   if (ids.length > MONTAGE_MAX) return res.status(400).json({ error: `Hanggang ${MONTAGE_MAX} files lang bawat montage` });
   if (new Set(ids).size !== ids.length) return res.status(400).json({ error: "May dobleng file" });
   const sessions = ids.map((id) => getUpload(String(id)));
@@ -211,6 +223,8 @@ app.post("/api/montage", (req, res) => {
   if (missing.length) return res.status(409).json({ error: "May files na hindi pa tapos mag-upload", missing });
   const o = parseOptions(req.body?.options ?? {});
   if ("error" in o) return res.status(400).json({ error: o.error });
+  // One file is fine only as "photo + music" (a photo turned into a short video with a song).
+  if (ids.length < 2 && !o.options.music) return res.status(400).json({ error: "Pumili ng 2 o higit pang files, o lagyan ng music" });
 
   const id = crypto.randomUUID().slice(0, 8);
   fs.mkdirSync(jobDir(id), { recursive: true });
@@ -229,7 +243,7 @@ app.post("/api/montage", (req, res) => {
     id,
     kind: "montage",
     options: o.options,
-    originalName: `Montage (${videos} video, ${inputs.length - videos} photo)`,
+    originalName: inputs.length === 1 ? `${inputs[0].name} + music` : `Montage (${videos} video, ${inputs.length - videos} photo)`,
     createdAt: new Date().toISOString(),
     status: "queued",
     input: inputs[0].path,
