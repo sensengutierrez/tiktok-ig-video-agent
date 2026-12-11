@@ -17,6 +17,9 @@ object Prefs {
     fun setServer(ctx: Context, v: String) = sp(ctx).edit().putString("server", v.trim().trimEnd('/')).apply()
     fun adminKey(ctx: Context): String = sp(ctx).getString("adminKey", "") ?: ""
     fun setAdminKey(ctx: Context, v: String) = sp(ctx).edit().putString("adminKey", v).apply()
+    /** Save every finished edit to the phone right away (on by default). */
+    fun autoSave(ctx: Context): Boolean = sp(ctx).getBoolean("autoSave", true)
+    fun setAutoSave(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("autoSave", v).apply()
 }
 
 class HttpError(val code: Int, message: String) : IOException(message)

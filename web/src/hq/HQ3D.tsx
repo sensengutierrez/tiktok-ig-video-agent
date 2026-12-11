@@ -186,8 +186,11 @@ export function HQ3D({ tasks, active, full = false, visible = true, preview, job
       const panel = full ? (el.parentElement?.querySelector(".hq3d-panel") as HTMLElement | null) : null;
       if (!panel) return { top: 0, right: 0, bottom: 0 };
       const column = getComputedStyle(panel).flexDirection === "column";
+      // On a narrow phone the status card sits under the buttons across the screen: keep the office below it.
+      const card = el.parentElement?.parentElement?.querySelector(".hq-status-card") as HTMLElement | null;
+      const cardBottom = card && card.offsetWidth > el.clientWidth / 2 ? card.offsetTop + card.offsetHeight + 4 : 0;
       return {
-        top: 48,
+        top: Math.max(48, cardBottom),
         right: column ? panel.offsetWidth + 6 : 0,
         bottom: column ? 0 : panel.offsetHeight,
       };
@@ -196,7 +199,8 @@ export function HQ3D({ tasks, active, full = false, visible = true, preview, job
       const w = el.clientWidth;
       const h = el.clientHeight;
       if (!w || !h) return;
-      if (w !== size.w || h !== size.h) renderer.setSize(w, h);
+      // false: leave the canvas at 100% of the stage in CSS, so it never leaves an empty strip after turning the phone.
+      if (w !== size.w || h !== size.h) renderer.setSize(w, h, false);
       size = { w, h };
       camera.lookAt(controls.target);
       camera.updateMatrixWorld();
@@ -224,10 +228,31 @@ export function HQ3D({ tasks, active, full = false, visible = true, preview, job
     };
     // Only refit when the stage really changes size (not when a phone's address bar slides).
     const ro = new ResizeObserver(() => {
-      if (Math.abs(el.clientWidth - size.w) > 1 || Math.abs(el.clientHeight - size.h) > 40) fit();
-      else renderer.setSize(el.clientWidth, el.clientHeight);
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      const turned = w / Math.max(1, h) < 0.8 !== size.w / Math.max(1, size.h) < 0.8;
+      if (turned || Math.abs(w - size.w) > 1 || Math.abs(h - size.h) > 40) fit();
+      else renderer.setSize(w, h, false);
     });
     ro.observe(el);
+    // Turning the phone (or the Android app nudging the page after it turns): refit once the layout settles.
+    let settle = 0;
+    let wasPortrait = el.clientWidth / Math.max(1, el.clientHeight) < 0.8;
+    const onTurn = () => {
+      clearTimeout(settle);
+      settle = window.setTimeout(() => {
+        const portrait = el.clientWidth / Math.max(1, el.clientHeight) < 0.8;
+        size = { w: 0, h: 0 };
+        if (portrait !== wasPortrait && !followRef.current) {
+          // Portrait and landscape look at the office from different sides.
+          const top = camera.position.y > 25 && Math.abs(camera.position.x) < 1;
+          viewRef.current(top ? "top" : "3d");
+        } else fit();
+        wasPortrait = portrait;
+      }, 120);
+    };
+    window.addEventListener("resize", onTurn);
+    window.addEventListener("orientationchange", onTurn);
     fit();
 
     let zoomGoal: number | null = null;
@@ -462,6 +487,9 @@ export function HQ3D({ tasks, active, full = false, visible = true, preview, job
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
+      clearTimeout(settle);
+      window.removeEventListener("resize", onTurn);
+      window.removeEventListener("orientationchange", onTurn);
       renderer.domElement.removeEventListener("pointerdown", onDown);
       renderer.domElement.removeEventListener("pointerup", onUp);
       renderer.domElement.removeEventListener("pointercancel", onCancel);

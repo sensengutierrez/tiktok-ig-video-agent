@@ -146,6 +146,7 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         saved.edit().remove(key).apply()
         val jobId = job.getString("id")
         notifyDone(name, jobId)
+        AutoSaveWorker.enqueue(ctx, jobId)
         return Result.success(workDataOf(KEY_JOB to jobId, KEY_NAME to name))
     }
 

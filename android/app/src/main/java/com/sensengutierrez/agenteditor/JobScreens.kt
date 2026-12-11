@@ -219,9 +219,16 @@ fun JobScreen(server: String, id: String, onBack: () -> Unit) {
                 }
             }
             item {
-                val ext = out.substringAfterLast('.', if (j.kind == "photo") "jpg" else "mp4")
-                val fileName = Saver.safeName(j.originalName.substringBeforeLast('.') + "-edited.$ext")
+                val fileName = Saver.fileName(j.originalName, out, j.kind == "photo")
+                val alreadySaved = remember(j.id) { Saver.isSaved(ctx, j.id) }
                 val saveState = Saver.states[j.id]
+                    ?: if (alreadySaved) Saver.State.Done(if (j.kind == "photo") "Pictures/AgentEditor" else "Movies/AgentEditor") else null
+                // The free server forgets files when it restarts, so save it to the phone right away.
+                LaunchedEffect(j.id) {
+                    if (Prefs.autoSave(ctx) && !alreadySaved && Saver.states[j.id] == null) {
+                        Saver.save(ctx, url, fileName, j.kind == "photo", j.id, j.thumb)
+                    }
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(

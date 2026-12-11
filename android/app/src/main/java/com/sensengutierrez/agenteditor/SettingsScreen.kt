@@ -14,6 +14,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -23,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -45,6 +48,7 @@ fun SettingsScreen(server: String, onServerChange: (String) -> Unit, onUpdateFou
     var deploying by remember { mutableStateOf(false) }
     var serverField by remember { mutableStateOf(server) }
     var updateMsg by remember { mutableStateOf("") }
+    var autoSave by remember { mutableStateOf(Prefs.autoSave(ctx)) }
 
     LaunchedEffect(server) {
         try {
@@ -61,6 +65,24 @@ fun SettingsScreen(server: String, onServerChange: (String) -> Unit, onUpdateFou
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text("Settings", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+
+        Card {
+            Label("💾 Auto-save")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("I-save agad sa Gallery pag tapos ang edit", fontWeight = FontWeight.Bold)
+                    Text(
+                        "Nabubura ang files sa libreng server pag nag-restart ito, kaya dina-download agad sa phone mo (album \"AgentEditor\").",
+                        color = Muted, fontSize = 13.sp,
+                    )
+                }
+                Switch(
+                    checked = autoSave,
+                    onCheckedChange = { autoSave = it; Prefs.setAutoSave(ctx, it) },
+                    colors = SwitchDefaults.colors(checkedTrackColor = Pink),
+                )
+            }
+        }
 
         Card {
             Label("📱 App")

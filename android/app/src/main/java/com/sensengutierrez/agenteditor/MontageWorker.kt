@@ -40,6 +40,7 @@ class MontageWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
             val jobId = job.getString("id")
             forget(applicationContext, group, count)
             notifyDone(jobId, count)
+            AutoSaveWorker.enqueue(applicationContext, jobId)
             Result.success(workDataOf(UploadWorker.KEY_JOB to jobId))
         } catch (e: HttpError) {
             if (e.code in 400..499) {
