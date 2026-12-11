@@ -44,6 +44,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,6 +60,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 enum class Tab(val label: String) { HQ("HQ"), Upload("Upload"), Gallery("Gallery"), Jobs("Reports"), Settings("Settings") }
@@ -75,6 +77,14 @@ fun AppRoot(shared: MutableState<List<Uri>>, openJob: MutableState<String?>) {
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         update = Updater.check()
+    }
+    // Edits still running (e.g. started before this update or from the website): save them when they finish.
+    LaunchedEffect(server) {
+        try {
+            Api.jobs(server).filter { it.busy }.forEach { AutoSaveWorker.enqueue(ctx, it.id) }
+        } catch (_: Exception) {
+            // Server asleep or offline; the job screen saves it too.
+        }
     }
     LaunchedEffect(shared.value) { if (shared.value.isNotEmpty()) tab = Tab.Upload }
     LaunchedEffect(openJob.value) { if (openJob.value != null) tab = Tab.Jobs }
@@ -223,14 +233,26 @@ fun HQWeb(state: HQWebState, visible: Boolean) {
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
     if (!visible) return
+    // After turning the phone, re-attach the page and tell it the new size, so the portrait
+    // layout doesn't keep the landscape one (agent list covering the office, half-empty screen).
+    val orientation = LocalConfiguration.current.orientation
+    LaunchedEffect(orientation) {
+        for (wait in listOf(150L, 600L, 1500L)) {
+            delay(wait)
+            web.requestLayout()
+            web.evaluateJavascript("window.dispatchEvent(new Event('resize'))", null)
+        }
+    }
     Box(Modifier.fillMaxSize()) {
-        AndroidView(
-            factory = {
-                (web.parent as? ViewGroup)?.removeView(web)
-                web
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
+        key(orientation) {
+            AndroidView(
+                factory = {
+                    (web.parent as? ViewGroup)?.removeView(web)
+                    web
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         if (state.loading) {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator(color = Pink)

@@ -100,6 +100,7 @@ function Result({ job }: { job: Job }) {
         )}
         <button className="primary alt" onClick={inApp ? saveInApp : share}>↗ Share sa TikTok/IG</button>
       </div>
+      <p className="small muted">⚠ I-save agad: nabubura ang files sa libreng server pag nag-restart ito. Sa Android app, kusa na itong nase-save sa Gallery.</p>
       {job.report && (
         <div className="report">
           <h3>Report</h3>

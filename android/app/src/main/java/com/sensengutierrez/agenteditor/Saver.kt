@@ -47,27 +47,51 @@ object Saver {
     fun save(ctx: Context, url: String, rawName: String, photo: Boolean, jobId: String, thumb: String?) {
         if (states[jobId] is State.Saving) return
         val app = ctx.applicationContext
-        val name = safeName(rawName)
-        val dir = if (photo) Environment.DIRECTORY_PICTURES else Environment.DIRECTORY_MOVIES
-        val folder = "$dir/AgentEditor"
-        states[jobId] = State.Saving(0f)
         scope.launch {
             try {
-                val saved = withContext(Dispatchers.IO) {
-                    if (Build.VERSION.SDK_INT >= 29) saveToMediaStore(app, url, name, photo, folder) { p ->
-                        scope.launch { states[jobId] = State.Saving(p) }
-                    } else saveWithDownloadManager(app, url, name, dir)
-                }
-                Saved.add(app, Saved.Item(jobId, name, photo, saved.second, thumb, System.currentTimeMillis(), saved.first?.toString()))
-                states[jobId] = State.Done(folder)
-            } catch (e: Exception) {
-                states[jobId] = State.Failed(friendly(e))
+                saveNow(app, url, rawName, photo, jobId, thumb)
+            } catch (_: Exception) {
+                // saveNow already put the reason on the screen.
             }
         }
     }
 
+    /** True if this job's edit is already in the phone's gallery. */
+    fun isSaved(ctx: Context, jobId: String) = Saved.list(ctx).any { it.jobId == jobId }
+
+    /**
+     * Downloads the edit into the gallery and waits for it. Used by the button and by
+     * [AutoSaveWorker], which saves each edit the moment it's done (the free server forgets files when it restarts).
+     */
+    suspend fun saveNow(ctx: Context, url: String, rawName: String, photo: Boolean, jobId: String, thumb: String?): String {
+        val app = ctx.applicationContext
+        val name = safeName(rawName)
+        val dir = if (photo) Environment.DIRECTORY_PICTURES else Environment.DIRECTORY_MOVIES
+        val folder = "$dir/AgentEditor"
+        withContext(Dispatchers.Main) { states[jobId] = State.Saving(0f) }
+        try {
+            val saved = withContext(Dispatchers.IO) {
+                if (Build.VERSION.SDK_INT >= 29) saveToMediaStore(app, url, name, photo, folder) { p ->
+                    scope.launch { if (states[jobId] is State.Saving) states[jobId] = State.Saving(p) }
+                } else saveWithDownloadManager(app, url, name, dir)
+            }
+            Saved.add(app, Saved.Item(jobId, name, photo, saved.second, thumb, System.currentTimeMillis(), saved.first?.toString()))
+            withContext(Dispatchers.Main) { states[jobId] = State.Done(folder) }
+            return folder
+        } catch (e: Exception) {
+            withContext(Dispatchers.Main) { states[jobId] = State.Failed(friendly(e)) }
+            throw e
+        }
+    }
+
+    /** File name used for a job's edit, the same for the button and auto-save. */
+    fun fileName(originalName: String, output: String, photo: Boolean): String {
+        val ext = output.substringAfterLast('.', if (photo) "jpg" else "mp4")
+        return safeName(originalName.substringBeforeLast('.') + "-edited.$ext")
+    }
+
     private fun friendly(e: Exception): String = when {
-        e is HttpError && e.code == 404 -> "Wala na ang file sa server (na-restart ito). I-edit ulit ang video."
+        e is HttpError && e.code == 404 -> "Wala na ang file sa server (na-restart ito). I-upload ulit para ma-edit uli. Simula ngayon, auto-save na ito pagkatapos ng edit."
         e is HttpError -> "Server error ${e.code}. Subukan ulit."
         e is IOException -> "Naputol ang connection. Subukan ulit."
         else -> e.message ?: "Hindi na-save"
