@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { buildDeskScreen, type DeskScreen } from "./deskScreen";
 import { CREW, type AgentId, type SlotKind } from "./crew";
 import { buildTV, type TV } from "./tv";
+import { buildBigScreen, type BigScreen } from "./bigScreen";
 
 /** World layout. The floor spans x -12..12, z -8..8. y is up. */
 export const DESKS = [
@@ -25,6 +26,12 @@ export const SLOTS: Record<SlotKind, { pos: THREE.Vector3; look: THREE.Vector3 }
   lounge: [
     [-8, 5.4], [-6.8, 5], [-5.2, 5], [-4, 5.4], [-7.4, 6.9], [-4.6, 6.9],
   ].map(([x, z]) => ({ pos: new THREE.Vector3(x, 0, z), look: new THREE.Vector3(-6, 0, 6) })),
+  // In front of the big screen, beside it, facing the room (the screen is on their left).
+  stage: [{ pos: new THREE.Vector3(-3.3, 0, -7.2), look: new THREE.Vector3(-3.3, 0, 0) }],
+  // Free agents gather in the open part of the studio and watch the big screen.
+  audience: [
+    [-0.6, -6.8], [-0.3, -5.5], [0.5, -6.3], [-0.9, -4.2], [0.4, -4.9], [0.9, -7.2],
+  ].map(([x, z]) => ({ pos: new THREE.Vector3(x, 0, z), look: new THREE.Vector3(-5.6, 0, -7.6) })),
 };
 
 /** The gym is a glass room; its only door is on the side facing the studio. */
@@ -36,11 +43,19 @@ const inGym = (p: THREE.Vector3) => p.x > GYM.x0 && p.x < GYM.x1 && p.z > GYM.z0
 export function route(from: THREE.Vector3, to: THREE.Vector3): THREE.Vector3[] {
   const a = inGym(from);
   const b = inGym(to);
-  if (a === b) return [to.clone()];
   const outside = new THREE.Vector3(GYM.x0 - 0.9, 0, DOOR_Z);
   const inside = new THREE.Vector3(GYM.x0 + 0.9, 0, DOOR_Z);
-  return a ? [inside, outside, to.clone()] : [outside, inside, to.clone()];
+  const path = a === b ? [] : a ? [inside, outside] : [outside, inside];
+  // The spot in front of the big screen is behind the desks: walk up the aisle between them.
+  const nearStage = (p: THREE.Vector3) => p.z < -6.4 && p.x < -1.2;
+  const aisle = (p: THREE.Vector3) => new THREE.Vector3(AISLE_X, 0, Math.min(-0.2, Math.max(-6.9, p.z)));
+  if (nearStage(to) && !nearStage(from)) path.push(aisle(path.at(-1) ?? from), new THREE.Vector3(AISLE_X, 0, -6.9));
+  else if (nearStage(from) && !nearStage(to)) path.unshift(new THREE.Vector3(AISLE_X, 0, -6.9), aisle(path[0] ?? to));
+  path.push(to.clone());
+  return path;
 }
+/** The gap between the middle and right desk columns. */
+const AISLE_X = -4.25;
 
 const mat = (color: string, extra: THREE.MeshStandardMaterialParameters = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...extra });
@@ -92,6 +107,8 @@ export interface Office {
   screens: Record<AgentId, DeskScreen>;
   ball: THREE.Mesh;
   tv: TV;
+  /** The big screen on the studio's back wall. */
+  big: BigScreen;
   /** Gym speakers; they pump to the beat. */
   speakers: THREE.Object3D[];
 }
@@ -109,8 +126,12 @@ export function buildOffice(): Office {
   box(0.3, 2.6, 16.6, "#e6dccb", -12.15, 1.3, 0, root);
   for (const x of [-9, -4.5, 0, 4.5, 9]) box(2.6, 1.1, 0.06, "#9fd3ff", x, 1.55, -7.98, root);
   for (const z of [-4, 1, 5.5]) box(0.06, 1.1, 2.6, "#9fd3ff", -11.98, 1.55, z, root);
-  // Big screen on the back wall showing the HQ logo color
-  box(3.4, 1.4, 0.08, "#16162a", -6, 1.7, -7.95, root);
+  // Big screen on the back wall: shows the job's progress (or tips when there's no job).
+  box(4.7, 1.95, 0.08, "#16162a", -6.1, 1.6, -7.95, root);
+  const big = buildBigScreen();
+  const bigMesh = new THREE.Mesh(new THREE.PlaneGeometry(4.5, 1.77), big.material);
+  bigMesh.position.set(-6.1, 1.6, -7.905);
+  root.add(bigMesh);
 
   // Studio zone rug
   box(11.4, 0.02, 7.8, "#c7b79c", -6, 0.04, -3.4, root);
@@ -227,7 +248,7 @@ export function buildOffice(): Office {
   // Plants
   for (const [x, z] of [[-11.4, -7.4], [1.3, -7.4], [1.3, 7.4], [-11.4, 7.4], [11.4, 7.4], [1.3, 0.6]]) plant(x, z, root);
 
-  return { root, screens, ball, tv, speakers };
+  return { root, screens, ball, tv, speakers, big };
 }
 
 export interface Limb {

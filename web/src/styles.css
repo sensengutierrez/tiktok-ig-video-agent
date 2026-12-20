@@ -132,13 +132,9 @@ h3 { margin: 0 0 8px; font-size: 15px; }
 .fab { position: absolute; right: 14px; bottom: 76px; z-index: 3; width: 56px; height: 56px; border-radius: 50%; background: var(--pink);
   color: #fff; display: grid; place-items: center; font-size: 30px; box-shadow: 0 6px 20px rgba(255,59,107,.45); }
 @keyframes hq-pop { from { transform: scale(.6); opacity: 0; } }
-@media (max-width: 520px) {
-  .hq-status-card { top: 54px; max-width: calc(100% - 20px); }
-}
-@media (min-width: 900px) {
-  .hq3d.full .hq3d-panel { left: auto; top: 54px; bottom: auto; width: 230px; flex-direction: column; overflow: visible; }
-  .fab { bottom: 20px; }
-}
+html.narrow .hq-status-card { top: 54px; max-width: calc(100% - 20px); }
+html.wide .hq3d.full .hq3d-panel { left: auto; top: 54px; bottom: auto; width: 230px; flex-direction: column; overflow: visible; }
+html.wide .fab { bottom: 20px; }
 /* Snappy taps */
 button, .primary, .fab, .tabbar a, .card { transition: transform .08s ease, opacity .08s; }
 button:active, .primary:active, .fab:active, .tabbar a:active, a.card:active { transform: scale(.96); }
@@ -186,29 +182,27 @@ ol.steps { margin: 0; padding-left: 20px; font-size: 14px; }
 ol.steps li { margin-bottom: 6px; }
 
 /* ---------- Landscape phone: tab bar becomes a side rail, HQ gets the whole screen ---------- */
-@media (orientation: landscape) and (max-height: 540px) {
-  :root { --topbar-h: 0px; --rail-w: calc(68px + env(safe-area-inset-left)); }
-  .topbar { display: none; }
-  .app { padding-bottom: 0; padding-left: var(--rail-w); }
-  .tabbar { top: 0; bottom: 0; right: auto; width: var(--rail-w); height: auto; flex-direction: column; justify-content: center;
+html.land { --topbar-h: 0px; --rail-w: calc(68px + env(safe-area-inset-left)); }
+html.land .topbar { display: none; }
+html.land .app { padding-bottom: 0; padding-left: var(--rail-w); }
+html.land .tabbar { top: 0; bottom: 0; right: auto; width: var(--rail-w); height: auto; flex-direction: column; justify-content: center;
     border-top: 0; border-right: 1px solid var(--line); padding: 0 0 0 env(safe-area-inset-left); }
-  .tabbar a { flex: none; padding: 12px 0; }
-  .hq-full { left: var(--rail-w); top: 0; bottom: 0; }
-  .hq3d.full .hq3d-panel { left: auto; right: 0; top: 50px; bottom: 0; width: 200px; flex-direction: column; overflow-y: auto; }
-  .hq3d-agent { padding: 5px 8px 5px 5px; }
-  .hq-status-card { top: 10px; max-width: 40%; }
-  .fab { bottom: 16px; right: 216px; }
-  .hq-embed { height: 80svh; }
-  .update-banner { position: fixed; left: var(--rail-w); right: 0; top: 0; z-index: 6; }
-}
-.hq-full.embed { inset: 0; }
+html.land .tabbar a { flex: none; padding: 12px 0; }
+html.land .hq-full { left: var(--rail-w); top: 0; bottom: 0; }
+html.land .hq3d.full .hq3d-panel { left: auto; right: 0; top: 50px; bottom: 0; width: 200px; flex-direction: column; overflow-y: auto; }
+html.land .hq3d-agent { padding: 5px 8px 5px 5px; }
+html.land .hq-status-card { top: 10px; max-width: 40%; }
+html.land .fab { bottom: 16px; right: 216px; }
+html.land .hq-embed { height: 80svh; }
+html.land .update-banner { position: fixed; left: var(--rail-w); right: 0; top: 0; z-index: 6; }
+/* Android app: size the HQ from the real screen size the app reports (see viewport.ts). */
+html .hq-full.embed { left: 0; top: 0; right: auto; bottom: auto; width: var(--app-w, 100vw); height: var(--app-h, 100vh); }
+html:has(.hq-full.embed), html:has(.hq-full.embed) body { overflow: hidden; }
 .hq-full.embed .hq3d-panel { padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
-@media (orientation: landscape) and (max-height: 540px) {
-  .hq-full.embed { left: 0; }
-  .hq3d.full .hq3d-panel { width: 168px; }
-  .hq3d-agent small:not(.act) { display: none; }
-  .fab { right: 184px; }
-}
+
+html.land .hq3d.full .hq3d-panel { width: 168px; }
+html.land .hq3d-agent small:not(.act) { display: none; }
+html.land .fab { right: 184px; }
 .hq3d-tag:has(.hq3d-bubble) { z-index: 2; }
 .hq3d-views button.off { opacity: .7; }
 .hq3d-bubble { white-space: normal; width: max-content; max-width: 190px; text-align: center; line-height: 1.3; }
@@ -256,7 +250,10 @@ ol.steps li { margin-bottom: 6px; }
   text-overflow: ellipsis; background: linear-gradient(transparent, rgba(0,0,0,.8)); }
 /* HQ status card: wrap the line instead of cutting it off ("Walang ginagawa ang ..."), and keep it under the buttons */
 .hq-status-card strong { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-@media (orientation: portrait) {
-  .hq-status-card { top: 54px; max-width: calc(100% - 20px); }
-  .hq3d-follow { top: auto; bottom: 86px; }
-}
+html.portrait .hq-status-card { top: 54px; max-width: calc(100% - 20px); }
+html.portrait .hq3d-follow { top: auto; bottom: 86px; }
+/* Agent list: how far along each agent is */
+.hq3d-agent .pbar { display: block; height: 4px; border-radius: 2px; background: rgba(255,255,255,.12); margin-top: 4px; overflow: hidden; min-width: 90px; }
+.hq3d-agent .pbar i { display: block; height: 100%; border-radius: 2px; transition: width .8s linear; }
+.hq3d-agent.waiting .act { color: #ffd43b; }
+.hq3d-agent.present .act { color: #38d9a9; font-weight: 700; }

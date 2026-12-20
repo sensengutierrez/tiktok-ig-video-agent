@@ -199,12 +199,31 @@ fun rememberHQWeb(server: String): HQWebState {
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     state.loading = false
+                    sendViewport(web)
                 }
+            }
+            // Tell the page its real size every time the WebView is laid out (e.g. after turning
+            // the phone). The WebView can keep reporting the landscape size to CSS, which left the
+            // portrait HQ with the agent list covering the office.
+            addOnLayoutChangeListener { v, l, t, r, b, oldL, oldT, oldR, oldB ->
+                if (r - l != oldR - oldL || b - t != oldB - oldT) sendViewport(v as WebView)
             }
             loadUrl("$server/?embed=1#/")
         }
         state
     }
+}
+
+/** Pass the WebView's size in CSS pixels to the page (web/src/viewport.ts). */
+private fun sendViewport(web: WebView) {
+    val d = web.resources.displayMetrics.density
+    val w = (web.width / d).toInt()
+    val h = (web.height / d).toInt()
+    if (w <= 0 || h <= 0) return
+    web.evaluateJavascript(
+        "window.__appViewport={w:$w,h:$h};window.dispatchEvent(new Event('appviewport'))",
+        null,
+    )
 }
 
 @Composable
@@ -240,7 +259,7 @@ fun HQWeb(state: HQWebState, visible: Boolean) {
         for (wait in listOf(150L, 600L, 1500L)) {
             delay(wait)
             web.requestLayout()
-            web.evaluateJavascript("window.dispatchEvent(new Event('resize'))", null)
+            sendViewport(web)
         }
     }
     Box(Modifier.fillMaxSize()) {
