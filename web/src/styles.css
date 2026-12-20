@@ -252,3 +252,8 @@ html.land .fab { right: 184px; }
 .hq-status-card strong { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 html.portrait .hq-status-card { top: 54px; max-width: calc(100% - 20px); }
 html.portrait .hq3d-follow { top: auto; bottom: 86px; }
+/* Agent list: how far along each agent is */
+.hq3d-agent .pbar { display: block; height: 4px; border-radius: 2px; background: rgba(255,255,255,.12); margin-top: 4px; overflow: hidden; min-width: 90px; }
+.hq3d-agent .pbar i { display: block; height: 100%; border-radius: 2px; transition: width .8s linear; }
+.hq3d-agent.waiting .act { color: #ffd43b; }
+.hq3d-agent.present .act { color: #38d9a9; font-weight: 700; }

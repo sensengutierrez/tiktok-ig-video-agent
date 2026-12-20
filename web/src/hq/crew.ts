@@ -28,8 +28,8 @@ export const CREW: CrewMember[] = [
   { id: "reporter", name: "Repa", role: "Reporter", color: "#f783ac", prop: "📝", station: "Report Desk", lang: "en", pitch: 1.2, rate: 1.0 },
 ];
 
-export type Activity = "working" | "waiting" | "done" | "tennis" | "workout" | "coffee";
-export type SlotKind = "desk" | "tennis" | "gym" | "lounge";
+export type Activity = "working" | "waiting" | "done" | "tennis" | "workout" | "coffee" | "present" | "watch";
+export type SlotKind = "desk" | "tennis" | "gym" | "lounge" | "stage" | "audience";
 
 export interface Placement {
   activity: Activity;
@@ -39,12 +39,17 @@ export interface Placement {
 
 export const ACTIVITY_LABEL: Record<Activity, string> = {
   working: "Nagtatrabaho",
-  waiting: "Naghihintay ng file",
+  waiting: "Naghahanda, susunod na",
   done: "Tapos na, nagkakape",
   tennis: "Naglalaro ng tennis",
   workout: "Nagwo-workout",
   coffee: "Nagkakape",
+  present: "Nagtuturo sa big screen",
+  watch: "Nanonood",
 };
+
+/** Pixie stands in front of the big screen and walks everyone through it. */
+export const PRESENTER: AgentId = "photo";
 
 /**
  * Decide where each crew member goes and what they do.
@@ -52,26 +57,33 @@ export const ACTIVITY_LABEL: Record<Activity, string> = {
  */
 export function placeCrew(tasks: Partial<Record<AgentId, TaskStatus>>, jobActive: boolean): Record<AgentId, Placement> {
   const out = {} as Record<AgentId, Placement>;
-  const offDuty: AgentId[] = [];
-  let lounge = 0;
 
-  CREW.forEach((c, desk) => {
-    const status = tasks[c.id];
-    if (jobActive && (status === "running" || status === "queued")) {
-      out[c.id] = { activity: status === "running" ? "working" : "waiting", slot: "desk", index: desk };
-    } else if (jobActive && status) {
-      out[c.id] = { activity: "done", slot: "lounge", index: lounge++ };
-    } else {
-      offDuty.push(c.id);
+  if (jobActive) {
+    // Everyone has something to do: the agent on the file works, the next ones get ready at their
+    // desks, and whoever is free gathers at the big screen while one of them presents the progress.
+    const free: AgentId[] = [];
+    CREW.forEach((c, desk) => {
+      const status = tasks[c.id];
+      if (status === "running") out[c.id] = { activity: "working", slot: "desk", index: desk };
+      else if (status === "queued") out[c.id] = { activity: "waiting", slot: "desk", index: desk };
+      else free.push(c.id);
+    });
+    const presenter = free.includes(PRESENTER) ? PRESENTER : free[0];
+    let seat = 0;
+    for (const id of free) {
+      out[id] = id === presenter ? { activity: "present", slot: "stage", index: 0 } : { activity: "watch", slot: "audience", index: seat++ };
     }
-  });
+    return out;
+  }
 
-  // Off duty: two play tennis, up to three work out, the rest get coffee.
-  // Nobody plays tennis while a job is running.
+  // No job: Pixie shares tips on the big screen; two play tennis, up to three work out, the rest get coffee.
+  out[PRESENTER] = { activity: "present", slot: "stage", index: 0 };
+  const offDuty = CREW.map((c) => c.id).filter((id) => id !== PRESENTER);
   let t = 0;
   let g = 0;
+  let lounge = 0;
   for (const id of offDuty) {
-    if (!jobActive && t < 2 && offDuty.length >= 2) out[id] = { activity: "tennis", slot: "tennis", index: t++ };
+    if (t < 2) out[id] = { activity: "tennis", slot: "tennis", index: t++ };
     else if (g < 3) out[id] = { activity: "workout", slot: "gym", index: g++ };
     else out[id] = { activity: "coffee", slot: "lounge", index: lounge++ };
   }
@@ -108,6 +120,14 @@ const LINES: Record<Exclude<Activity, "working">, Record<Lang, string[]>> = {
   workout: {
     tl: ["Isa pa, kaya mo yan.", "Sampung ulit pa.", "Sabayan natin ang nasa TV.", "Pinagpapawisan na ako."],
     en: ["One more rep.", "Ten more to go.", "Let's follow the video.", "I'm really sweating now."],
+  },
+  present: {
+    tl: ["Tingnan ninyo ang big screen.", "Dito makikita kung ilang porsyento na tayo.", "Ito ang ginagawa ngayon sa video.", "Malapit na tayong matapos, konting tiis.", "Tip: unahin ang pinakamagandang eksena sa unang segundo."],
+    en: ["Take a look at the big screen.", "This shows how far along we are.", "Here is what's happening to the video.", "We're almost done.", "Tip: show the best moment in the first second."],
+  },
+  watch: {
+    tl: ["Ang bilis ng progress.", "Ang ganda ng kinalalabasan.", "Ayos, malapit na.", "Ako na ang susunod pagkatapos nito."],
+    en: ["That's moving fast.", "It's looking really good.", "Nice, almost there.", "Great explanation, thanks."],
   },
   coffee: {
     tl: ["Wala pang bagong upload.", "Magpahinga muna tayo sandali.", "Masarap ang kape ngayon."],

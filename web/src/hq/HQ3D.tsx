@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { AgentTask } from "../types";
-import { ACTIVITY_LABEL, CONVOS, CREW, langOf, lineFor, pick, placeCrew, type AgentId, type Placement } from "./crew";
+import { ACTIVITY_LABEL, CONVOS, type Activity, CREW, langOf, lineFor, pick, placeCrew, type AgentId, type Placement } from "./crew";
 import { animate } from "./animate";
 import { buildCharacter, buildOffice, route, SLOTS, type CharacterRig } from "./office";
 import { buildOutside } from "./outside";
 import { hqSound } from "./sound";
+import type { BigScreenInfo } from "./bigScreen";
 import { speak, stopSpeaking } from "./voice";
 
 type View = "3d" | "top";
@@ -51,9 +52,13 @@ export interface HQProps {
   preview?: string;
   /** Name of the file being edited. */
   jobName?: string;
+  /** Each agent's percent (0..100), from useTaskPercents. */
+  percents?: Record<string, number>;
+  /** The whole job's percent. */
+  overall?: number;
 }
 
-export function HQ3D({ tasks, active, full = false, visible = true, preview, jobName = "" }: HQProps) {
+export function HQ3D({ tasks, active, full = false, visible = true, preview, jobName = "", percents = {}, overall = 0 }: HQProps) {
   const statusById = useMemo(() => {
     const m: Partial<Record<AgentId, AgentTask["status"]>> = {};
     for (const t of tasks) m[t.agent as AgentId] = t.status;
@@ -68,16 +73,24 @@ export function HQ3D({ tasks, active, full = false, visible = true, preview, job
   });
   screenRef.current.name = jobName;
   screenRef.current.progress = Object.fromEntries(
-    tasks.filter((t) => t.status === "running" && typeof t.progress === "number").map((t) => [t.agent, t.progress!]),
+    tasks.filter((t) => t.status === "running").map((t) => [t.agent, (percents[t.agent] ?? 0) / 100]),
   );
+  // What the big screen on the back wall shows.
+  const bigRef = useRef<BigScreenInfo>({ active: false, name: "", image: null, overall: 0, rows: [] });
+  Object.assign(bigRef.current, {
+    active,
+    name: jobName,
+    overall,
+    rows: CREW.map((c) => ({ name: c.name, role: c.role, color: c.color, status: statusById[c.id], pct: percents[c.id] ?? 0 })),
+  });
   useEffect(() => {
     if (!preview) {
-      screenRef.current.image = null;
+      screenRef.current.image = bigRef.current.image = null;
       return;
     }
     const img = new Image();
     // Keep showing the old picture until the new one has loaded.
-    img.onload = () => (screenRef.current.image = img);
+    img.onload = () => (screenRef.current.image = bigRef.current.image = img);
     img.src = preview;
   }, [preview]);
 
@@ -412,11 +425,14 @@ export function HQ3D({ tasks, active, full = false, visible = true, preview, job
         a.swung = swing;
 
         const sc = screenRef.current;
-        office.screens[c.id].draw(t, pl.activity === "working" && !walking, { image: sc.image, progress: sc.progress[c.id], name: sc.name });
+        // The next agents in line get their desk ready too, so their monitors show the file.
+        const atWork = (pl.activity === "working" || pl.activity === "waiting") && !walking;
+        office.screens[c.id].draw(t, atWork, { image: sc.image, progress: sc.progress[c.id], name: sc.name });
       }
 
       // Gym TV plays while someone works out; the speakers pump to the beat.
       office.tv.draw(t, gymBusy);
+      office.big.draw(t, bigRef.current);
       const pump = hqSound.beat(gymBusy);
       for (const sp of office.speakers) sp.scale.setScalar(1 + pump * 0.04);
       outside.update(dt);
@@ -600,7 +616,10 @@ export function HQ3D({ tasks, active, full = false, visible = true, preview, job
               <span className="dot" style={{ background: c.color }}>{c.prop}</span>
               <div>
                 <strong>{c.name}</strong> <small>{c.role}</small>
-                <small className="act">{ACTIVITY_LABEL[p.activity]}</small>
+                <small className="act">{panelLabel(p.activity, statusById[c.id], percents[c.id])}</small>
+                {active && statusById[c.id] && statusById[c.id] !== "skipped" && (
+                  <span className="pbar"><i style={{ width: `${percents[c.id] ?? 0}%`, background: c.color }} /></span>
+                )}
               </div>
             </div>
           );
@@ -608,4 +627,13 @@ export function HQ3D({ tasks, active, full = false, visible = true, preview, job
       </aside>
     </div>
   );
+}
+
+/** What the agent list says: the activity, plus how far along they are on this job. */
+function panelLabel(activity: Activity, status: AgentTask["status"] | undefined, pct = 0): string {
+  if (activity === "working") return `Ginagawa · ${pct}%`;
+  if (activity === "waiting") return `Susunod · ${pct}%`;
+  if (status === "done") return activity === "present" ? `Tapos ✓ · nagtuturo` : `Tapos ✓ · nanonood`;
+  if (status === "failed") return `May mali · ${pct}%`;
+  return ACTIVITY_LABEL[activity];
 }
